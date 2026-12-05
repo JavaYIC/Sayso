@@ -16,21 +16,13 @@ const defaults = {
   shortcuts: {
     dictate: [["AltRight"]],
     translate: [["AltRight", "ControlLeft"]],
-    "selection-translate": [["AltRight", "KeyT"]],
     ask: [["AltRight", "Space"]],
     context: [["AltRight", "KeyR"]]
   }
 };
 
 const stored = loadPreferences();
-export const prefs = { ...defaults, ...stored, shortcuts: { ...defaults.shortcuts, ...stored.shortcuts } };
-if (!Object.hasOwn(stored.shortcuts || {}, "selection-translate")) {
-  const defaultChord = chordKey(defaults.shortcuts["selection-translate"][0]);
-  if (Object.entries(prefs.shortcuts).some(([mode, bindings]) => mode !== "selection-translate" &&
-      Array.isArray(bindings) && bindings.some(binding => Array.isArray(binding) && chordKey(binding) === defaultChord))) {
-    prefs.shortcuts["selection-translate"] = [];
-  }
-}
+export const prefs = { ...defaults, ...stored, shortcuts: loadShortcuts(stored.shortcuts) };
 prefs.targets = Array.isArray(prefs.targets)
   ? prefs.targets.filter(id => TRANSLATION_LANGUAGES.some(item => item.id === id)).slice(0, 3)
   : [];
@@ -75,6 +67,24 @@ function loadPreferences() {
   } catch {
     return {};
   }
+}
+
+function loadShortcuts(saved) {
+  const { "selection-translate": legacySelection, ...bindings } = { ...saved };
+  const shortcuts = { ...defaults.shortcuts, ...bindings };
+  if (!Array.isArray(legacySelection) || !legacySelection.length) return shortcuts;
+  const oldDefault = chordKey(["AltRight", "KeyT"]);
+  const used = new Set(Object.values(shortcuts).flat().filter(Array.isArray).map(chordKey));
+  const shared = [...shortcuts.translate];
+  for (const binding of legacySelection) {
+    if (!Array.isArray(binding) || !binding.length) continue;
+    const key = chordKey(binding);
+    if (key === oldDefault || used.has(key)) continue;
+    shared.push(binding);
+    used.add(key);
+  }
+  shortcuts.translate = shared;
+  return shortcuts;
 }
 
 export function remember() {
@@ -140,7 +150,7 @@ function keycaps(codes) {
 }
 
 const shortcutCaptions = {
-  dictate: "口述", translate: "翻译", "selection-translate": "划词翻译", ask: "问任何问题", context: "上下文回复"
+  dictate: "口述", translate: "翻译", ask: "问任何问题", context: "上下文回复"
 };
 
 function renderShortcutSummary() {
@@ -182,7 +192,6 @@ function renderShortcuts() {
   const lists = {
     dictate: dialogs.shortcutsDictate,
     translate: dialogs.shortcutsTranslate,
-    "selection-translate": dialogs.shortcutsSelectionTranslate,
     ask: dialogs.shortcutsAsk,
     context: dialogs.shortcutsContext
   };

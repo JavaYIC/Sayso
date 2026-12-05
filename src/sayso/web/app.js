@@ -39,6 +39,7 @@ const state = {
   voice: {},
   nativeMute: Promise.resolve(false),
   captureTask: null,
+  translationProbe: null,
   url: "",
   mode: "idle",
   hasKey: false,
@@ -488,7 +489,7 @@ async function recordAudio(quickMode = null) {
     }
     return;
   }
-  if (state.mode !== "idle") return;
+  if (state.mode !== "idle" || state.translationProbe) return;
   if (quickMode && !state.fixture && !state.hasKey) {
     if (!state.statusLoaded) return;
     void window.pywebview?.api?.activate?.().catch(() => {});
@@ -838,10 +839,39 @@ function switchWorkspace(mode) {
   if (usage) void refreshUsage();
 }
 
+function startVoiceShortcut(mode) {
+  if (mode !== "dictate") switchWorkspace(mode);
+  void recordAudio(mode);
+}
+
+async function translateFromShortcut(api, anchor) {
+  const probe = {};
+  state.translationProbe = probe;
+  let route;
+  try {
+    route = await api.translate_hotkey(anchor[0], prefs.language,
+      document.documentElement.classList.contains("dark"), ...anchor.slice(1, 3));
+  } catch {
+    if (state.translationProbe === probe) {
+      state.translationProbe = null;
+      notice(t("无法打开划词翻译窗口"));
+    }
+    return;
+  }
+  if (state.translationProbe !== probe) return;
+  state.translationProbe = null;
+  if (route === "voice" && state.mode === "idle" &&
+      !$.settings.open && !$.quickResult.open && !$.referenceDialog.open) {
+    startVoiceShortcut("translate");
+  }
+}
+
 async function handleGlobalHotkey(mode, anchor, alreadyReleased = false) {
   const api = window.pywebview?.api;
   if (mode === "escape") {
-    if (await api?.hide_selection_translation?.().catch(() => false)) return;
+    const wasChecking = state.translationProbe !== null;
+    state.translationProbe = null;
+    if (await api?.hide_selection_translation?.().catch(() => false) || wasChecking) return;
     if (state.captureTask) void window.cancelDesktopDictation(state.captureTask.id);
     api?.hide_reply_modes().catch(() => {});
     return;
@@ -854,6 +884,7 @@ async function handleGlobalHotkey(mode, anchor, alreadyReleased = false) {
     await api?.hide_reply_modes().catch(() => {});
     return;
   }
+  if (state.translationProbe) return;
   if (mode === "reply-modes") {
     if (state.mode === "idle" && !$.quickResult.open && Array.isArray(anchor)) {
       if (alreadyReleased) return;
@@ -871,19 +902,17 @@ async function handleGlobalHotkey(mode, anchor, alreadyReleased = false) {
     }
     return;
   }
-  if (mode === "selection-translate") {
-    if (state.mode === "idle" && Array.isArray(anchor) && Number.isSafeInteger(anchor[0]) && anchor[0] > 0) {
-      void api?.selection_translate?.(anchor[0], prefs.language, document.documentElement.classList.contains("dark"), ...anchor.slice(1, 3))
-        .catch(() => notice(t("无法打开划词翻译窗口")));
-    }
-    return;
-  }
   if (!["dictate", "translate", "ask"].includes(mode) || $.quickResult.open) return;
   if (state.captureTask?.mode === mode) {
     window.stopDesktopDictation(state.captureTask.id);
   } else if (state.mode === "idle") {
-    if (mode !== "dictate") switchWorkspace(mode);
-    void recordAudio(mode);
+    if (mode === "translate" && api?.translate_hotkey) {
+      if (Array.isArray(anchor) && Number.isSafeInteger(anchor[0]) && anchor[0] > 0) {
+        void translateFromShortcut(api, anchor);
+      }
+      return;
+    }
+    startVoiceShortcut(mode);
   } else if (state.mode === "recording" && !state.captureTask && state.workspace === mode) {
     void recordAudio();
   }
@@ -1177,7 +1206,9 @@ const providerSettings = initPreferences($, () => {
 });
 switchWorkspace(state.workspace);
 void fetchStatus();
-initUpdater(() => state.mode === "idle" && !state.credentialBusy && !state.keyTestRequest && !$.settings.open && !$.quickResult.open && !$.referenceDialog.open, message => notice(message));
+initUpdater(() => state.mode === "idle" && !state.translationProbe && !state.credentialBusy &&
+  !state.keyTestRequest && !$.settings.open && !$.quickResult.open && !$.referenceDialog.open,
+  message => notice(message));
 function initWindowChrome() {
   if (!window.pywebview?.api || !$.windowControls.hidden) return;
   $.windowControls.hidden = false;

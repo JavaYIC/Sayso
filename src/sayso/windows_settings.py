@@ -70,14 +70,19 @@ class ShortcutMatcher:
             variants = bindings.get(mode, [])
             if not isinstance(variants, list) or len(variants) > 12:
                 raise ValueError("每种模式最多支持 12 组快捷键。")
+            seen = set()
             for variant in variants:
                 if (not isinstance(variant, list) or not 1 <= len(variant) <= 5
                         or any(not isinstance(code, str) or code not in ALLOWED_KEYS for code in variant)):
                     raise ValueError("这个按键组合无法注册。")
                 combo = frozenset(variant)
-                if len(combo) != len(variant) or combo in self.bindings:
+                registered = self.bindings.get(combo)
+                shared_translation = mode == "selection-translate" and registered == "translate"
+                if (len(combo) != len(variant) or combo in seen
+                        or (registered is not None and not shared_translation)):
                     raise ValueError("这组快捷键已使用。")
-                self.bindings[combo] = mode
+                seen.add(combo)
+                self.bindings[combo] = "translate" if mode == "selection-translate" else mode
         self.tracked = MODIFIERS.union(*self.bindings)
         self.pressed = set()
         self.pending = None
@@ -188,12 +193,12 @@ class KeyboardListener:
 
             def emit(mode, now):
                 anchor = None
-                if mode in ("context", "reply-modes", "reply-modes-release", "selection-translate"):
+                if mode in ("context", "reply-modes", "reply-modes-release", "translate"):
                     anchor = [] if mode == "reply-modes-release" else [user32.GetForegroundWindow() or 0]
                     point = win.POINT()
                     # The picker shares the application's DPI context. The OCR
                     # helper uses a separate, per-monitor-aware process.
-                    cursor_position = user32.GetPhysicalCursorPos if mode in ("context", "selection-translate") else user32.GetCursorPos
+                    cursor_position = user32.GetPhysicalCursorPos if mode in ("context", "translate") else user32.GetCursorPos
                     if cursor_position(ct.byref(point)):
                         anchor.extend((point.x, point.y))
                 self.publish(now, mode, anchor)

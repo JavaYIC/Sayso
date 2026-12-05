@@ -39,7 +39,7 @@ namespace Shenggao.Native
         {
             var window = new IntPtr(expectedHwnd);
             IntPtr active, focus;
-            if (window == IntPtr.Zero || !FocusedInput.TryFocus(out active, out focus) ||
+            if (window == IntPtr.Zero || !FocusedInput.TryFocus(out active, out focus, true) ||
                 window != active || NativePassword(focus))
                 return null;
 
@@ -54,19 +54,23 @@ namespace Shenggao.Native
                 worker.SetApartmentState(ApartmentState.MTA);
                 worker.Start();
                 if (worker.Join(550)) {
-                    if (access.Selection != null)
-                        return SameFocus(window, focus) ? access.Selection : null;
                     if (access.IsPassword)
                         return null;
+                    if (access.Selection != null)
+                        return SameFocus(window, focus) ? access.Selection : null;
+                    // Editors may copy a whole line on Ctrl+C with only a
+                    // caret. A successful selection provider can rule that out.
+                    if (access.ConfirmedEmpty)
+                        return SameFocus(window, focus) ? new SelectedTextResult(window, "", Rectangle.Empty, false) : null;
                 }
             }
 
             var classic = ReadClassicEdit(window, focus);
             if (classic != null)
-                return classic;
+                return access.IsPassword ? null : classic;
 
             // Protected native controls are rejected even if the accessibility provider timed out.
-            if (NativePassword(focus) || !SameFocus(window, focus) ||
+            if (access.IsPassword || NativePassword(focus) || !SameFocus(window, focus) ||
                 Interlocked.CompareExchange(ref clipboardBusy, 1, 0) != 0)
                 return null;
             SelectedTextResult result = null;
@@ -77,13 +81,18 @@ namespace Shenggao.Native
             }) { IsBackground = true, Name = "Sayso selection clipboard" };
             clipboard.SetApartmentState(ApartmentState.STA);
             clipboard.Start();
-            return clipboard.Join(1750) ? result : null;
+            if (!clipboard.Join(1750) || access.IsPassword || NativePassword(focus) || !SameFocus(window, focus))
+                return null;
+            // Distinguish an empty selection in the same control from a
+            // rejected capture, so a delayed probe cannot start recording elsewhere.
+            return result ?? new SelectedTextResult(window, "", Rectangle.Empty, false);
         }
 
         private sealed class AutomationRead
         {
             internal SelectedTextResult Selection;
-            internal bool IsPassword;
+            internal bool ConfirmedEmpty;
+            internal volatile bool IsPassword;
         }
 
         private static void ReadAutomation(IntPtr window, IntPtr focus, Point anchor, AutomationRead result)
@@ -115,22 +124,30 @@ namespace Shenggao.Native
                     return;
                 object provider;
                 if (element.TryGetCurrentPattern(TextPattern.Pattern, out provider)) {
-                    result.Selection = ReadRanges(window, (TextPattern)provider);
-                    if (result.Selection != null || properties.ControlType == ControlType.Edit ||
-                        properties.ControlType == ControlType.Document)
+                    var textProvider = (TextPattern)provider;
+                    bool hasRange;
+                    result.Selection = ReadRanges(window, textProvider, out hasRange);
+                    if (result.Selection != null)
                         return;
+                    if (properties.ControlType == ControlType.Edit || properties.ControlType == ControlType.Document) {
+                        if (!hasRange && textProvider.SupportedTextSelection != SupportedTextSelection.None)
+                            result.ConfirmedEmpty = true;
+                        return;
+                    }
                 }
                 element = TreeWalker.ControlViewWalker.GetParent(element);
             }
         }
 
-        private static SelectedTextResult ReadRanges(IntPtr window, TextPattern provider)
+        private static SelectedTextResult ReadRanges(IntPtr window, TextPattern provider, out bool hasRange)
         {
             var contents = new StringBuilder();
             var bounds = Rectangle.Empty;
-            foreach (var range in provider.GetSelection()) {
+            hasRange = false;
+            foreach (var range in provider.GetSelection() ?? new TextPatternRange[0]) {
                 if (range.CompareEndpoints(TextPatternRangeEndpoint.Start, range, TextPatternRangeEndpoint.End) == 0)
                     continue;
+                hasRange = true;
                 var text = range.GetText(MaxCharacters + 1);
                 if (String.IsNullOrWhiteSpace(text))
                     continue;
@@ -249,7 +266,7 @@ namespace Shenggao.Native
         private static bool SameFocus(IntPtr window, IntPtr focus)
         {
             IntPtr active, current;
-            return FocusedInput.TryFocus(out active, out current) && active == window && current == focus;
+            return FocusedInput.TryFocus(out active, out current, true) && active == window && current == focus;
         }
 
         private static bool NativePassword(IntPtr focus)
@@ -273,8 +290,10 @@ namespace Shenggao.Native
                 !UnmaskedEdit(focus))
                 return null;
             int start, end;
-            if (!ReadEditRange(focus, out start, out end) || start < 0 || start >= end)
+            if (!ReadEditRange(focus, out start, out end) || start < 0 || start > end)
                 return null;
+            if (start == end)
+                return SameFocus(window, focus) ? new SelectedTextResult(window, "", Rectangle.Empty, false) : null;
             if (end - start > MaxCharacters)
                 return SameFocus(window, focus) ? new SelectedTextResult(window, "", Rectangle.Empty, true) : null;
             if (end > MaxClassicEditPrefix || !SameFocus(window, focus))

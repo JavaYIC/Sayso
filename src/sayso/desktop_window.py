@@ -18,6 +18,7 @@ class WindowControls:
         self._overlay = None
         self._selection = None
         self._selection_lock = threading.Lock()
+        self._selection_closed = False
         self._reply_picker = None
         self._maximized = False
         self._minimized = False
@@ -25,19 +26,34 @@ class WindowControls:
     def context_reply(self, hwnd, method="caret", x=None, y=None):
         self._context.start(int(hwnd), method, x, y)
 
-    def selection_translate(self, hwnd, language, dark, x=None, y=None):
+    def _selection_for_event(self, hwnd, x, y):
+        if self._selection_closed:
+            return None
         if type(hwnd) is not int or hwnd <= 0 or type(x) is not int or type(y) is not int:
-            return False
+            return None
         if not (-2147483648 <= x <= 2147483647 and -2147483648 <= y <= 2147483647):
-            return False
+            return None
+        if self._selection is None:
+            from selection_translation import SelectionTranslation
+            self._selection = SelectionTranslation(self._window.native, self._server)
+        return self._selection
+
+    def selection_translate(self, hwnd, language, dark, x=None, y=None):
         with self._selection_lock:
-            if self._selection is None:
-                from selection_translation import SelectionTranslation
-                self._selection = SelectionTranslation(self._window.native, self._server)
-            return self._selection.start(hwnd, language, bool(dark), x, y)
+            selection = self._selection_for_event(hwnd, x, y)
+            return bool(selection and selection.start(hwnd, language, bool(dark), x, y))
+
+    def translate_hotkey(self, hwnd, language, dark, x=None, y=None):
+        with self._selection_lock:
+            selection = self._selection_for_event(hwnd, x, y)
+            if selection is None:
+                return "ignored"
+            token = selection.begin(hwnd)
+        return selection.route(token, hwnd, language, bool(dark), x, y)
 
     def hide_selection_translation(self):
-        return bool(self._selection and self._selection.hide())
+        with self._selection_lock:
+            return bool(self._selection and self._selection.hide())
 
     def show_reply_modes(self, hwnd, language, dark, x=None, y=None):
         if self._reply_picker is None:
@@ -113,8 +129,10 @@ class WindowControls:
 
     def _close_overlay(self):
         self._context.close()
-        if self._selection:
-            self._selection.close()
+        with self._selection_lock:
+            self._selection_closed = True
+            if self._selection:
+                self._selection.close()
         if self._reply_picker:
             self._reply_picker.close()
         if self._overlay:

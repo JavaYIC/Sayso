@@ -77,14 +77,14 @@ namespace Shenggao.Native
         [StructLayout(LayoutKind.Sequential)] private struct KeyboardData {
             public ushort key, scan; public uint flags,time; public UIntPtr extra;
         }
-        internal static bool TryFocus(out IntPtr window, out IntPtr focus)
+        internal static bool TryFocus(out IntPtr window, out IntPtr focus, bool allowOwnWindow = false)
         {
             focus = IntPtr.Zero;
             window = GetForegroundWindow();
             if (window == IntPtr.Zero) return false;
             uint pid;
             uint thread = GetWindowThreadProcessId(window, out pid);
-            if (thread == 0 || pid == CurrentPid) return false;
+            if (thread == 0 || (!allowOwnWindow && pid == CurrentPid)) return false;
             GuiInfo info = new GuiInfo { size = Marshal.SizeOf(typeof(GuiInfo)) };
             if (!GetGUIThreadInfo(thread, ref info) || info.focus == IntPtr.Zero || info.menu != IntPtr.Zero) return false;
             focus = info.focus;

@@ -1,4 +1,4 @@
-"""Coordinate explicit selection capture, translation and the native popup."""
+"""Route a captured selection to the native translation popup."""
 
 from pathlib import Path
 import threading
@@ -24,15 +24,22 @@ class SelectionTranslation:
         self._dismissed = Action[Int64](self._dismiss)
         self._overlay = SelectionTranslationOverlay(form, self._dismissed)
 
-    def start(self, hwnd, language, dark, x, y):
+    def begin(self, hwnd):
         with self._lock:
             if self._closed or not hwnd:
-                return False
+                return None
+            if self._active is not None:
+                self._overlay.Hide()
             self._revision += 1
-            token = self._revision
-            self._active = token
+            self._active = self._revision
+            return self._active
+
+    def start(self, hwnd, language, dark, x, y):
+        token = self.begin(hwnd)
+        if token is None:
+            return False
         threading.Thread(
-            target=self._translate, args=(token, hwnd, language == "en", dark, x, y),
+            target=self.route, args=(token, hwnd, language, dark, x, y), kwargs={"allow_voice": False},
             name="Selection translation", daemon=True,
         ).start()
         return True
@@ -49,39 +56,67 @@ class SelectionTranslation:
             callback(token, *args)
             return True
 
-    def _translate(self, token, hwnd, english, dark, x, y):
-        from server import MAX_SELECTION_TEXT, TRANSLATION_OPTIONS, RequestError, RouteError
+    def route(self, token, hwnd, language, dark, x, y, *, allow_voice=True):
+        from server import MAX_SELECTION_TEXT
 
-        def label(target):
-            aliases = TRANSLATION_OPTIONS.get(target, ())
-            if english:
-                return target
-            return next((alias for alias in aliases if any("\u4e00" <= char <= "\u9fff" for char in alias)), target)
-
+        if token is None:
+            return "ignored"
+        with self._lock:
+            if self._active != token:
+                return "ignored"
         try:
             selected = self._capture(hwnd, x, y)
         except Exception:
             selected = None
+        english = language == "en"
         text = str(selected.Text or "") if selected is not None else ""
-        if not text.strip() or len(text) > MAX_SELECTION_TEXT:
-            if self._display(token, self._overlay.Show, english, dark, "", "", self._empty, x, y):
-                too_long = bool(selected is not None and selected.TooLong) or len(text) > MAX_SELECTION_TEXT
-                if too_long:
-                    message = (f"Select up to {MAX_SELECTION_TEXT} characters." if english else
-                               f"选区超过 {MAX_SELECTION_TEXT} 字，请分段翻译。")
-                else:
-                    message = "Select text to translate." if english else "请先选中要翻译的文字。"
-                self._display(token, self._overlay.Fail, message)
-            return
+        too_long = bool(selected is not None and selected.TooLong) or len(text) > MAX_SELECTION_TEXT
+        if not text.strip() and not too_long and allow_voice:
+            with self._lock:
+                if self._active != token:
+                    return "ignored"
+                self._active = None
+                return "voice" if selected is not None else "ignored"
+
+        if too_long or not text.strip():
+            if not self._display(token, self._overlay.Show, english, dark, "", "", self._empty, x, y):
+                return "ignored"
+            if too_long:
+                message = (f"Select up to {MAX_SELECTION_TEXT} characters." if english else
+                           f"选区超过 {MAX_SELECTION_TEXT} 字，请分段翻译。")
+            else:
+                message = "Select text to translate." if english else "请先选中要翻译的文字。"
+            self._display(token, self._overlay.Fail, message)
+            return "selection"
 
         target = self._server.selection_translation_settings()["target"]
-        if not self._display(token, self._overlay.Show, english, dark, text, label(target), selected.Bounds, x, y):
-            return
+        if not self._display(token, self._overlay.Show, english, dark, text, self._label(target, english),
+                             selected.Bounds, x, y):
+            return "ignored"
+        threading.Thread(target=self._translate, args=(token, text, english),
+                         name="Translate selected text", daemon=True).start()
+        return "selection"
+
+    @staticmethod
+    def _label(target, english):
+        if english:
+            return target
+        from server import TRANSLATION_OPTIONS
+
+        aliases = TRANSLATION_OPTIONS.get(target, ())
+        return next((alias for alias in aliases if any("\u4e00" <= char <= "\u9fff" for char in alias)), target)
+
+    def _translate(self, token, text, english):
+        from server import RequestError, RouteError
+
         if not self._slots.acquire(blocking=False):
             self._display(token, self._overlay.Fail,
                           "Other translations are still running." if english else "还有翻译正在进行，请稍后再试。")
             return
         try:
+            with self._lock:
+                if self._active != token:
+                    return
             result = self._server.translate_selection(text)
         except (RouteError, RequestError) as error:
             self._display(token, self._overlay.Fail, str(error))
@@ -90,7 +125,7 @@ class SelectionTranslation:
                           "Could not translate the text. Try again." if english else "暂时无法翻译，请重试。")
         else:
             self._display(token, self._overlay.Complete, result["text"],
-                          result["sourceLanguage"], label(result["target"]))
+                          result["sourceLanguage"], self._label(result["target"], english))
         finally:
             self._slots.release()
 
