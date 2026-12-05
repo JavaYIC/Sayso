@@ -1,4 +1,4 @@
-"""Signed local updates for an installed single-file Windows app."""
+"""Verify, stage and apply signed updates for the installed Windows app."""
 import base64
 from contextlib import contextmanager
 import ctypes as ct
@@ -21,6 +21,12 @@ from update_public import RELEASE_PUBLIC
 DEFAULT_PORT = 8767
 _LOCK = threading.Lock()
 _CACHE = None
+_GITHUB_LOCK = threading.Lock()
+_GITHUB_CHECK_EVERY = 300
+_GITHUB_RETRY_AFTER = 60
+_github_release = None
+_github_checking = False
+_github_check_after = 0
 
 
 def canonical(value):
@@ -102,11 +108,8 @@ def read_offer(folder, expected_target=None):
     return data
 
 
-def available(server):
+def local_offer(target):
     global _CACHE
-    if not getattr(sys, "frozen", False) or server.fixture:
-        return None
-    target = Path(sys.executable).resolve()
     folder = target.parent / ".updates"
     try:
         stamps = tuple((s.st_mtime_ns, s.st_size) for s in
@@ -118,11 +121,129 @@ def available(server):
         if _CACHE and _CACHE[0] == identity:
             return _CACHE[1]
         try:
-            offer = {"version": read_offer(folder, target)["version"]}
+            offer = {"version": read_offer(folder, target)["version"], "source": "local"}
         except (OSError, ValueError, KeyError, TypeError):
             offer = None
         _CACHE = (identity, offer)
         return offer
+
+
+def github_target(target):
+    # The portable signature authorizes the standard executable name only.
+    return target.name.lower() == "sayso.exe"
+
+
+def refresh_github_offer(target):
+    global _github_release, _github_checking, _github_check_after
+    from github_update import check
+
+    delay = _GITHUB_RETRY_AFTER
+    try:
+        release = check(windows_version(target), include_manifest=True)
+        with _GITHUB_LOCK:
+            _github_release = release
+        delay = _GITHUB_CHECK_EVERY
+    except (OSError, ValueError, RuntimeError):
+        # Keep the last signed offer across temporary network failures.
+        pass
+    finally:
+        with _GITHUB_LOCK:
+            _github_check_after = time.monotonic() + delay
+            _github_checking = False
+
+
+def github_offer(target):
+    global _github_checking
+    if not github_target(target):
+        return None
+    with _GITHUB_LOCK:
+        if not _github_checking and time.monotonic() >= _github_check_after:
+            _github_checking = True
+            threading.Thread(target=refresh_github_offer, args=(target,), daemon=True).start()
+        return _github_release
+
+
+def available(server):
+    if not getattr(sys, "frozen", False) or server.fixture:
+        return None
+    target = Path(sys.executable).resolve()
+    local = local_offer(target)
+    github = github_offer(target)
+    if github and (not local or version_tuple(github[0]["version"]) > version_tuple(local["version"])):
+        return {"version": github[0]["version"].removesuffix(".0"), "source": "github"}
+    return local
+
+
+def github_folder(target):
+    return target.parent / ".updates" / "github"
+
+
+def github_install(folder):
+    return folder.name == "github" and folder.parent.name == ".updates"
+
+
+def install_target(folder, name):
+    installed_directory = folder.parent.parent if github_install(folder) else folder.parent
+    return installed_directory / name
+
+
+def reject_redirects(*paths):
+    if any(path.is_symlink() or path.is_junction() for path in paths):
+        raise ValueError("Unexpected update path")
+
+
+def read_github_offer(folder, expected_target=None):
+    from github_update import read_manifest
+
+    if not github_install(folder):
+        raise ValueError("Unexpected GitHub update directory")
+    payload, manifest = folder / "pending.exe", folder / "release.json"
+    reject_redirects(folder.parent, folder, payload, manifest)
+    with manifest.open("rb") as stream:
+        release = read_manifest(stream.read(4097))
+    target = install_target(folder, release["name"])
+    reject_redirects(target)
+    if expected_target is not None and target != expected_target:
+        raise ValueError("Unexpected installed file")
+    current = windows_version(target)
+    if (
+        version_tuple(release["version"]) <= version_tuple(current)
+        or not payload.is_file()
+        or payload.stat().st_size != release["size"]
+        or digest(payload) != release["sha256"]
+        or windows_version(payload) != release["version"]
+    ):
+        raise ValueError("GitHub update is stale or has changed")
+    return {**release, "from": current, "from_sha256": digest(target)}
+
+
+def read_install_offer(folder):
+    return read_github_offer(folder) if github_install(folder) else read_offer(folder)
+
+
+def stage_github_offer(target, release, manifest):
+    from github_update import download
+
+    folder = github_folder(target)
+    reject_redirects(folder.parent, folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    reject_redirects(folder.parent, folder, folder / "pending.exe", folder / "release.json")
+    try:
+        already_staged = read_github_offer(folder, target)
+    except (OSError, ValueError, RuntimeError):
+        already_staged = None
+    if already_staged and (
+        already_staged["version"], already_staged["sha256"]
+    ) == (release["version"], release["sha256"]):
+        return folder
+
+    with scratch_files(folder) as (incoming, metadata):
+        download(release, incoming)
+        metadata.write_bytes(manifest)
+        os.replace(incoming, folder / "pending.exe")
+        os.replace(metadata, folder / "release.json")
+    read_github_offer(folder, target)
+    return folder
 
 
 def launch(path, args):
@@ -132,16 +253,30 @@ def launch(path, args):
 
 
 def begin(server, window):
-    if not available(server):
+    offer = available(server)
+    if not offer:
         return False
     target = Path(sys.executable).resolve()
-    folder = target.parent / ".updates"
     try:
-        read_offer(folder, target)
-        launch(folder/"pending.exe", ["--apply-update", "--port", str(server.server_port)])
-        return True
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
+        with mutex(target, "download") as unique:
+            if not unique:
+                return False
+            if offer["source"] == "github":
+                with _GITHUB_LOCK:
+                    selected = _github_release
+                if selected is None:
+                    return False
+                release, metadata = selected
+                folder = stage_github_offer(target, release, metadata)
+            else:
+                folder = target.parent / ".updates"
+                read_offer(folder, target)
+            if not window.evaluate_js("Boolean(window.canRestartForUpdate?.())"):
+                raise RuntimeError("当前操作还没结束，请完成后再升级。")
+            launch(folder / "pending.exe", ["--apply-update", "--port", str(server.server_port)])
+            return True
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise RuntimeError("更新包未通过验证，或安装目录暂不可写。请稍后重试。") from exc
 
 
 def target_windows(target):
@@ -259,8 +394,8 @@ def scratch_files(folder):
 
 
 def apply(folder, port):
-    data = read_offer(folder)
-    target = folder.parent / data["name"]
+    data = read_install_offer(folder)
+    target = install_target(folder, data["name"])
     with mutex(target, "apply") as unique:
         if not unique:
             return
@@ -296,7 +431,8 @@ def apply(folder, port):
         try:
             replace_retry(rollback, target)
         except OSError as exc:
-            raise RuntimeError("新版未就绪。请关闭 Sayso，原版本已备份到 .updates/previous.bin。") from exc
+            backup_path = rollback.relative_to(target.parent).as_posix()
+            raise RuntimeError(f"新版未就绪。请关闭 Sayso，原版本已备份到 {backup_path}。") from exc
         launch(target, args)
         raise RuntimeError("新版未能启动，已恢复并重新打开之前的版本。")
 
@@ -308,12 +444,13 @@ def message(text):
 def run_update_command(args):
     path = Path(sys.executable).resolve()
     flags = {"--offer-update", "--apply-update"}
-    if not args and path.parent.name == ".updates" and path.name == "pending.exe":
+    in_update_folder = path.parent.name == ".updates" or github_install(path.parent)
+    if not args and in_update_folder and path.name == "pending.exe":
         args = ["--offer-update"]
     if not args or args[0] not in flags:
         return False
     try:
-        if (path.parent.name != ".updates" or path.name.lower() != "pending.exe" or
+        if (not in_update_folder or path.name.lower() != "pending.exe" or
                 (len(args) != 1 and not (len(args) == 3 and args[1] == "--port" and args[2].isdigit()))):
             raise ValueError("更新参数无效。")
         port = int(args[2]) if len(args) == 3 else DEFAULT_PORT
@@ -321,8 +458,8 @@ def run_update_command(args):
             raise ValueError("更新端口无效。")
         if args[0] == "--offer-update":
             from update_offer import show_offer
-            data = read_offer(path.parent)
-            with mutex(path.parent.parent/data["name"], "offer") as unique:
+            data = read_install_offer(path.parent)
+            with mutex(install_target(path.parent, data["name"]), "offer") as unique:
                 if unique:
                     show_offer(path, data, port)
         else:

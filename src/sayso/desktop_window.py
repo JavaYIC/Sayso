@@ -61,7 +61,10 @@ class WindowControls:
 
     def apply_update(self):
         import app_update
-        return app_update.begin(self._server, self._window)
+        try:
+            return {"started": app_update.begin(self._server, self._window)}
+        except RuntimeError as error:
+            return {"started": False, "error": str(error)}
 
     def _stop_recording(self, token):
         if self._window.events.loaded.is_set():

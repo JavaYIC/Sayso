@@ -2,7 +2,7 @@
 import ctypes as ct
 from ctypes import wintypes as w
 
-from app_update import launch, target_windows, windows_version
+from app_update import install_target, launch, target_windows, windows_version
 
 
 def show_offer(package, release, port):
@@ -58,7 +58,7 @@ def show_offer(package, release, port):
         button.ForeColor = Color.FromArgb(fg,fg,fg)
     for control in (title, info, later, yes):
         form.Controls.Add(control)
-    target = package.parent.parent / release["name"]
+    target = install_target(package.parent, release["name"])
     hidden_for = None
     current = None
 

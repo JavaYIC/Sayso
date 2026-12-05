@@ -8,7 +8,9 @@
 2. 在「设置 → OpenAI」填入自己的 API 密钥，点击「测试连接」。要用 DeepSeek 润色或划词翻译，可以在「设置 → DeepSeek」配置对应的密钥。连接成功后，从下拉菜单选择账号可用的模型。
 3. 把光标放在目标输入框，按一下右 `Alt` 开始口述，再按一下结束。录音时按 `Esc` 可取消。无法自动填入时，屏幕下方会显示一条简短预览，可以复制全文。
 
-更新时可从 [GitHub Releases](https://github.com/JavaYIC/Sayso/releases) 下载新版，退出 Sayso 后替换原来的 `Sayso.exe`。
+从 1.1 起，Sayso 会在运行时检查 GitHub Releases。出现「升级并重启」后，点击即可下载并校验新版，在原路径更新 `Sayso.exe` 并重新打开。请使用文件名 `Sayso.exe`，并放在当前用户可写的目录。
+
+仍在使用 1.0 时，可先下载 [新版 Sayso.exe](https://github.com/JavaYIC/Sayso/releases/latest/download/Sayso.exe)，退出 Sayso 后替换原文件一次。
 
 ## 默认快捷键
 
@@ -37,6 +39,8 @@ Sayso 运行时，以下快捷键可在其他应用里使用。可在「设置 �
 
 API 密钥通过 Windows 数据保护机制加密保存在本机。使用热图统计也保存在本机。
 
+检查更新会请求 GitHub 的公开发布信息。点击升级后才下载程序文件。
+
 ## 从源码构建
 
 需要 Windows x64、Python 3.13 x64、.NET Framework 4.8 和 Windows 10 或 11 SDK。在仓库根目录打开 PowerShell，执行以下命令。
@@ -58,3 +62,14 @@ powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 | `tests/` | 后端功能测试 |
 
 发布记录见 [CHANGELOG.md](CHANGELOG.md)。第三方组件的许可和署名见 [THIRD-PARTY.txt](THIRD-PARTY.txt)。
+
+### 发布新版
+
+更新 `VERSION` 和 `CHANGELOG.md`，运行测试并重新构建。发布者在持有现有 Windows DPAPI 签名密钥的账号下生成签名清单。签名工具额外需要 `cryptography`。
+
+```powershell
+python -m pip install cryptography
+python scripts/sign_update.py --key '本机签名密钥文件路径'
+```
+
+创建与 `VERSION` 一致的 Git 标签（例如 `v1.1`）。在发布草稿中上传同一次构建的 `dist/Sayso.exe` 和 `dist/Sayso.update.json`，核对后再发布为最新的正式版本。签名密钥保存在发布者本机。
