@@ -23,6 +23,7 @@ from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from credential_store import CredentialFile, valid_key
+from local_health import APP_ID, HOST, read_running_status
 from reply_modes import ReplyModes
 from usage import UsageStore
 
@@ -90,8 +91,6 @@ def discover_models(entries):
     return roles
 
 
-HOST = "127.0.0.1"
-APP_ID = "voice-compare.windows"
 # The local update format uses three numeric components.
 APP_VERSION = VERSION_FILE.read_text(encoding="ascii").strip() + ".0"
 DESKTOP_PORT = 8767
@@ -1266,6 +1265,8 @@ class LocalHandler(BaseHTTPRequestHandler):
         if not self.is_local_request():
             return self.error_response(403, "仅允许本机应用访问。")
         path = unquote(urlsplit(self.path).path)
+        if path == "/api/health":
+            return self.json_response(200, {"app": APP_ID, "version": APP_VERSION, "fixture": self.server.fixture})
         if path == "/api/status":
             return self.json_response(200, {
                 "app": APP_ID,
@@ -1539,20 +1540,8 @@ class LocalHandler(BaseHTTPRequestHandler):
         return self.json_response(200, result)
 
 def existing_server_version(port, fixture):
-    connection = HTTPConnection(HOST, port, timeout=1.5)
-    try:
-        connection.request("GET", "/api/status")
-        with connection.getresponse() as response:
-            if response.status != 200 or response.headers.get_content_type() != "application/json":
-                return None
-            status = json.loads(response.read(4096))
-    except (OSError, HTTPException, ValueError):
-        return None
-    finally:
-        connection.close()
-    if isinstance(status, dict) and status.get("app") == APP_ID and status.get("fixture") is fixture:
-        return status.get("version") or "legacy"
-    return None
+    status = read_running_status(port)
+    return status["version"] if status and status["fixture"] is fixture else None
 
 
 def activate_desktop(port):

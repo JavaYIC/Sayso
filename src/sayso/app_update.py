@@ -4,7 +4,6 @@ from contextlib import contextmanager
 import ctypes as ct
 from ctypes import wintypes as w
 import hashlib
-from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
@@ -16,6 +15,7 @@ import threading
 import time
 import uuid
 
+from local_health import read_running_status
 from update_public import RELEASE_PUBLIC
 
 DEFAULT_PORT = 8767
@@ -364,19 +364,8 @@ def notify_shell_update(target):
 
 
 def running_version(port):
-    connection = HTTPConnection("127.0.0.1", port, timeout=.75)
-    try:
-        connection.request("GET", "/api/status")
-        reply = connection.getresponse()
-        if reply.status == 200:
-            status = json.loads(reply.read(4096))
-            if status.get("app") == "voice-compare.windows" and not status.get("fixture"):
-                return status.get("version")
-    except (OSError, HTTPException, ValueError):
-        pass
-    finally:
-        connection.close()
-    return None
+    status = read_running_status(port, timeout=.75)
+    return status["version"] if status and not status["fixture"] else None
 
 
 @contextmanager
