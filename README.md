@@ -8,9 +8,9 @@
 2. 在「设置 → OpenAI」填入自己的 API 密钥，点击「测试连接」。要用 DeepSeek 润色或划词翻译，可以在「设置 → DeepSeek」配置对应的密钥。连接成功后，从下拉菜单选择账号可用的模型。
 3. 把光标放在目标输入框，按一下右 `Alt` 开始口述，再按一下结束。录音时按 `Esc` 可取消。无法自动填入时，屏幕下方会显示一条简短预览，可以复制全文。
 
-从 1.1 起，Sayso 会在运行时检查 GitHub Releases。出现「升级并重启」后，点击即可下载并校验新版，在原路径更新 `Sayso.exe` 并重新打开。请使用文件名 `Sayso.exe`，并放在当前用户可写的目录。
+从 1.2 起，Sayso 会在运行时检查 GitHub Releases。出现「升级并重启」后，点击即可下载并校验新版，在原路径更新 `Sayso.exe` 并重新打开。请使用文件名 `Sayso.exe`，并放在当前用户可写的目录。
 
-仍在使用 1.0 时，可先下载 [新版 Sayso.exe](https://github.com/JavaYIC/Sayso/releases/latest/download/Sayso.exe)，退出 Sayso 后替换原文件一次。
+仍在使用 1.0 或 1.1 时，可先下载 [新版 Sayso.exe](https://github.com/JavaYIC/Sayso/releases/latest/download/Sayso.exe)，退出 Sayso 后替换原文件一次。
 
 ## 默认快捷键
 

@@ -46,7 +46,9 @@ def version_tuple(value):
 
 
 def windows_version(path):
-    version = ct.WinDLL("version")
+    # The frozen bundle contains a data file named VERSION. On Windows its
+    # case-insensitive name can shadow a DLL lookup without an extension.
+    version = ct.WinDLL("version.dll", winmode=0x00000800)  # LOAD_LIBRARY_SEARCH_SYSTEM32
     ignored = w.DWORD()
     size = version.GetFileVersionInfoSizeW(str(path), ct.byref(ignored))
     if not size:
