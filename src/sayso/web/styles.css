@@ -171,7 +171,8 @@ body {
   --heading-top: clamp(42px, 7.7vh, 68px);
   --cards-top: calc(var(--heading-top) + 86px);
   display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--inspector-width);
-  grid-template-areas: "nav canvas inspector"; min-height: 100dvh;
+  grid-template-areas: "nav canvas inspector" "nav canvas version"; grid-template-rows: 1fr auto;
+  min-height: 100dvh;
 }
 .sidebar {
   grid-area: nav; position: sticky; top: var(--sidebar-inset); align-self: start;
@@ -202,9 +203,14 @@ body[data-workspace="usage"] { --cards-top: calc(var(--heading-top) + 96px); }
   mask-composite: intersect;
 }
 :root.dark .workspace::before { background-color: var(--gray-1); background-image: radial-gradient(circle, var(--gray-5) .72px, transparent .88px); }
-.inspector { grid-area: inspector; align-self: start; min-width: 0; padding: var(--cards-top) 12px 48px 4px; display: grid; gap: 12px; }
+.inspector { grid-area: inspector; align-self: start; min-width: 0; padding: var(--cards-top) 12px var(--space-4) 4px; display: grid; gap: 12px; }
 .inspector > section { min-width: 0; padding: 16px; background: var(--sidebar-fill); border-radius: var(--radius-2); }
 .inspector-heading { color: var(--muted); font-size: var(--font-xs); line-height: 1.6; font-weight: 550; }
+.app-version {
+  grid-area: version; justify-self: end; align-self: end;
+  padding: var(--space-2) var(--space-4) var(--space-3);
+  color: var(--muted); font-size: var(--font-xs); line-height: 1.5; font-variant-numeric: tabular-nums;
+}
 .usage-sheet {
   padding: clamp(18px, 2.1vw, 30px); background: var(--surface);
   border-radius: var(--radius-2); box-shadow: var(--raised); min-width: 0;
@@ -744,8 +750,8 @@ select option { color: var(--ink); background: var(--surface-muted); }
 }
 @media (max-width: 700px) {
   body { --main-inset: 18px; --heading-top: 40px; grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-    grid-template-areas: "nav title" "nav inspector" "nav canvas"; grid-template-rows: auto auto 1fr; }
-  body[data-workspace="usage"] { grid-template-areas: "nav canvas" "nav inspector"; grid-template-rows: auto 1fr; }
+    grid-template-areas: "nav title" "nav inspector" "nav canvas" "nav version"; grid-template-rows: auto auto 1fr auto; }
+  body[data-workspace="usage"] { grid-template-areas: "nav canvas" "nav inspector" "nav version"; grid-template-rows: auto 1fr auto; }
   body[data-workspace="usage"] #usageSection { padding-top: var(--heading-top); }
   .workspace { display: contents; }
   .workspace::before { content: none; }

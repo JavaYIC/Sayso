@@ -322,6 +322,10 @@ async function fetchStatus() {
     const response = await fetch("/api/status", { cache: "no-store" });
     if (!response.ok) throw new Error();
     const status = await response.json();
+    if (typeof status.version === "string" && status.version) {
+      $.appVersion.textContent = "v" + status.version.replace(/^(\d+\.\d+)\.0$/, "$1");
+      $.appVersion.hidden = false;
+    }
     state.fixture = status.fixture;
     applyCredentialStatus(status);
     if (status.deepseek) deepseek.applyStatus(status.deepseek);
