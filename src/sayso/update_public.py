@@ -1,0 +1,2 @@
+# Pinned P-256 public verification key for local Shenggao releases.
+RELEASE_PUBLIC = bytes.fromhex("81ab6c4638ea8843ed1995d60d14a3bd8e0f7b00b03eb9deddf20ddea5068369869cf9c41f7d37ba27d4a7470580421f01a06be922bd414071fa3307929af723")

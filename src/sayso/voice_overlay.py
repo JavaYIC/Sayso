@@ -1,0 +1,79 @@
+"""Bridge the dictation UI to the native non-activating Windows overlay."""
+from pathlib import Path
+
+
+class VoiceOverlay:
+    def __init__(self, form, on_stop, on_cancel):
+        import clr
+
+        clr.AddReference(str(Path(__file__).resolve().parent / "native" / "VoiceOverlay.dll"))
+        from System import Action, String
+        from Shenggao.Native import DictationOverlay
+
+        self._stop = Action[String](on_stop)
+        self._cancel = Action[String](on_cancel)
+        self._controller = DictationOverlay(form, self._stop, self._cancel)
+
+    def start(self, token, language="zh-CN", dark=False):
+        self._controller.Start(token, language == "en", dark)
+
+    def recording(self, token):
+        self._controller.Recording(token)
+
+    def level(self, token, value):
+        self._controller.Level(token, value)
+
+    def generating(self, token):
+        self._controller.Generating(token)
+
+    def finish(self, token, text):
+        return self._controller.Finish(token, text)
+
+    def no_speech(self, token):
+        return self._controller.NoSpeech(token)
+
+    def fail(self, token, message):
+        self._controller.Fail(token, message)
+
+    def cancel(self, token):
+        self._controller.Cancel(token)
+
+    def close(self):
+        self._controller.Dispose()
+
+
+
+class ReplyModeSelector:
+    def __init__(self, form, select):
+        import clr
+        from sqlite3 import Error as DatabaseError
+
+        clr.AddReference(str(Path(__file__).resolve().parent / "native" / "VoiceOverlay.dll"))
+        from System import Boolean, Func, String
+        from Shenggao.Native import ReplyModePicker
+
+        def save(mode):
+            try:
+                select(mode)
+                return True
+            except (ValueError, OSError, DatabaseError):
+                from System.Windows.Forms import MessageBox
+                MessageBox.Show(form, "无法保存回复模式。", "Sayso")
+                return False
+
+        self._select = Func[String, Boolean](save)
+        self._picker = ReplyModePicker(form, self._select)
+
+    def show(self, mode, hwnd, language, dark, x=None, y=None):
+        position = () if x is None or y is None else (int(x), int(y))
+        self._picker.Show(mode, language == "en", dark, hwnd, *position)
+
+    def hide(self):
+        self._picker.Hide()
+
+    def release(self, x=None, y=None):
+        position = () if x is None or y is None else (int(x), int(y))
+        self._picker.Release(*position)
+
+    def close(self):
+        self._picker.Dispose()

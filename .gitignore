@@ -1,0 +1,32 @@
+# Runtime and build artifacts
+.venv/
+venv/
+build/
+dist/
+__pycache__/
+*.py[cod]
+*.exe
+*.dll
+*.pdb
+*.msi
+*.zip
+
+# Local settings, user data and signing material
+.env
+.env.*
+.updates/
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.dpapi
+*.pem
+*.key
+*.pfx
+*.log
+*.lnk
+
+# Editor and Windows metadata
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

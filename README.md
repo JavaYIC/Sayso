@@ -1,0 +1,60 @@
+# Sayso
+
+把话说到光标上。Sayso 是一款 Windows 语音输入工具，支持口述润色、选中文字翻译和上下文回复。
+
+## 下载与使用
+
+1. 在 Windows 10 或 11（x64）上下载并打开 [Sayso.exe](https://github.com/JavaYIC/Sayso/releases/latest/download/Sayso.exe)。界面依赖 Microsoft Edge WebView2 Runtime。
+2. 在「设置 → OpenAI」填入自己的 API 密钥，点击「测试连接」。要用 DeepSeek 润色或划词翻译，可以在「设置 → DeepSeek」配置对应的密钥。连接成功后，从下拉菜单选择账号可用的模型。
+3. 把光标放在目标输入框，按一下右 `Alt` 开始口述，再按一下结束。录音时按 `Esc` 可取消。无法自动填入时，屏幕下方会显示一条简短预览，可以复制全文。
+
+更新时可从 [GitHub Releases](https://github.com/JavaYIC/Sayso/releases) 下载新版，退出 Sayso 后替换原来的 `Sayso.exe`。
+
+## 默认快捷键
+
+Sayso 运行时，以下快捷键可在其他应用里使用。可在「设置 → 快捷键」更改。
+
+| 操作 | 快捷键 |
+| --- | --- |
+| 口述 | 右 `Alt` |
+| 切换上下文回复模式 | 长按口述快捷键，移动鼠标选中一个方向，再松开 |
+| 口述翻译 | 右 `Alt` + 左 `Ctrl` |
+| 划词翻译 | 选中文字后按右 `Alt` + `T` |
+| 随便问 | 右 `Alt` + `Space` |
+| 上下文回复 | 右 `Alt` + `R` |
+
+## 功能
+
+- **口述**支持单次录音最多五分钟，提供简单润色、正规润色和大文豪模式。简单润色修正明显错字和口误，清理无意义的语气词。正规润色可按内容分段或列清单。大文豪模式使用更有文采的表达。
+- **划词翻译**在小窗显示原文和译文，可用 Windows 已安装的语音朗读原文。它的翻译服务与模型独立设置，可让口述走 DeepSeek、划词翻译走 GPT。
+- **上下文回复**可提取光标上方的消息、鼠标所在文本块或当前窗口可见文字。虚线框可帮助确认识别范围，弹窗显示识别原文和回复草稿。正常、恋爱和对线三种模式的提示词可在设置中修改。
+- **语音对照**用同一段录音查看原始转写、直接由音频生成的润色稿、以及先转写再润色的结果。也可以让 GPT 和 DeepSeek 按同一份原始转写生成润色稿，并比较耗时。
+- **首页**按天记录使用情况，显示口述字数、时长、活跃天数及连续使用记录。
+
+## 模型与数据
+
+录音会发送给 OpenAI 转写或直接处理。口述选用 DeepSeek 时，DeepSeek 接收转写后的文字。划词翻译把选中的文字发送给所选服务。上下文回复在 Windows 本地提取文字，把选出的文本发送给回复模型。API 请求会占用你在对应服务的额度。
+
+API 密钥通过 Windows 数据保护机制加密保存在本机。使用热图统计也保存在本机。
+
+## 从源码构建
+
+需要 Windows x64、Python 3.13 x64、.NET Framework 4.8 和 Windows 10 或 11 SDK。在仓库根目录打开 PowerShell，执行以下命令。
+
+```powershell
+python -m pip install -r requirements-build.txt
+powershell -ExecutionPolicy Bypass -File scripts/test.ps1
+powershell -ExecutionPolicy Bypass -File scripts/build.ps1
+```
+
+生成的程序位于 `dist/Sayso.exe`，公开版本号从 `VERSION` 读取。
+
+| 目录 | 内容 |
+| --- | --- |
+| `src/sayso/` | Python 主程序、Windows 桌面窗口和 API 调用 |
+| `src/sayso/web/` | 界面、样式和图标 |
+| `src/sayso/native/` | Windows C# 原生组件 |
+| `scripts/` | 构建与测试入口 |
+| `tests/` | 后端功能测试 |
+
+发布记录见 [CHANGELOG.md](CHANGELOG.md)。第三方组件的许可和署名见 [THIRD-PARTY.txt](THIRD-PARTY.txt)。

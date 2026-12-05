@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color">
+  <meta name="color-scheme" content="light dark">
+  <title>Sayso</title>
+  <link rel="icon" href="/icons/brand.ico" type="image/x-icon">
+  <link rel="stylesheet" href="/radix.css">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body data-workspace="usage">
+  <aside class="sidebar" aria-label="Sayso">
+    <div class="brand"><img class="brand-icon" src="/icons/brand.png" width="32" height="32" alt=""><span class="sidebar-label">Sayso</span></div>
+    <nav class="mode-nav" aria-label="工作模式">
+      <button class="button plain" type="button" data-mode="usage" title="首页" aria-label="首页" aria-pressed="true"><span class="icon" data-icon="heatmap"></span><span class="sidebar-label">首页</span></button>
+      <button class="button plain" type="button" data-mode="dictate" title="语音对照" aria-label="语音对照" aria-pressed="false"><span class="icon" data-icon="waveform"></span><span class="sidebar-label">语音对照</span></button>
+      <button class="button plain" type="button" data-mode="translate" title="翻译" aria-label="翻译" aria-pressed="false"><span class="icon" data-icon="arrows-left-right"></span><span class="sidebar-label">翻译</span></button>
+      <button class="button plain" type="button" data-mode="ask" title="随便问" aria-label="随便问" aria-pressed="false"><span class="icon" data-icon="text-aa"></span><span class="sidebar-label">随便问</span></button>
+    </nav>
+    <div class="sidebar-actions">
+      <button type="button" id="appUpdate" class="button plain" title="升级并重启" aria-label="升级并重启" hidden><span class="icon" data-icon="update" aria-hidden="true"></span><span class="sidebar-label" id="appUpdateLabel">升级并重启</span></button>
+      <button type="button" id="apiStatus" class="api-status button plain" title="配置 OpenAI API" aria-label="配置 OpenAI API">
+        <span class="status-dot"></span><span class="sidebar-label" id="apiLabel">正在连接</span>
+      </button>
+      <button type="button" class="button plain" id="openSettings" title="设置" aria-label="设置"><span class="icon" data-icon="gear-six"></span><span class="sidebar-label">设置</span></button>
+    </div>
+  </aside>
+  <div class="window-drag pywebview-drag-region" aria-hidden="true" hidden></div>
+  <div class="window-controls" id="windowControls" hidden>
+    <button type="button" data-window-action="minimize" aria-label="最小化" title="最小化"><span class="caption-glyph minimize"></span></button>
+    <button type="button" data-window-action="maximize" aria-label="最大化" title="最大化"><span class="caption-glyph maximize"></span></button>
+    <button type="button" data-window-action="close" aria-label="关闭" title="关闭"><span class="caption-glyph close"></span></button>
+  </div>
+
+  <main class="workspace">
+    <div class="workspace-title" id="workspaceHeader" hidden>
+      <h1 id="workspaceTitle">首页</h1>
+      <button type="button" class="button plain" id="record"><span class="icon" id="recordIcon" data-icon="microphone"></span><span id="recordLabel">开始口述</span></button>
+    </div>
+
+    <div id="notice" class="notice" role="status" hidden>
+      <span class="icon" id="noticeIcon" data-icon="warning-circle"></span>
+      <span id="noticeText"></span>
+      <button type="button" class="button plain icon-button" id="dismissNotice" title="关闭提示" aria-label="关闭提示"><span class="icon" data-icon="x"></span></button>
+    </div>
+
+    <section id="usageSection" class="results-section" aria-labelledby="usageHeadline">
+      <h1 id="usageHeadline">把话说到光标上</h1>
+      <h2 id="usageStatsHeading">开口以来</h2>
+<div class="usage-cards"><div class="usage-card"><div><strong id="dictChars">—</strong> <b>字</b></div><span>口述字数</span></div><div class="usage-card" title="按每分钟键入 40 字估算"><div><strong id="dictSaved">—</strong> <b>小时</b></div><span>节省时间</span></div><div class="usage-card"><div><strong id="dictRate">—</strong> <b>字/分</b></div><span>平均口述速度</span></div><div class="usage-card"><div><strong id="dictTime">—</strong> <b>小时</b></div><span>总口述时间</span></div></div><div class="usage-sheet"><div class="usage-metrics"><div><div><strong id="usageActiveDays">—</strong> <b>天</b></div><span>活跃天数</span></div><div><div><strong id="currentRun">—</strong> <b>天</b></div><span>当前连续天数</span></div><div><div><strong id="longestRun">—</strong> <b>天</b></div><span>最长连续天数</span></div></div><div id="usageCalendarScroll" class="usage-scroll"><div id="usageCalendar" class="usage-calendar" role="group" aria-label="每日使用次数"></div></div><div class="usage-foot"><div class="usage-legend"><span>少</span><span class="usage-swatches" aria-hidden="true"><i data-level="1"></i><i data-level="2"></i><i data-level="3"></i><i data-level="4"></i></span><span>多</span></div><div class="usage-paging"><button id="olderWeeks" class="button plain" aria-label="向前翻页">‹</button><button id="newerWeeks" class="button plain" aria-label="向后翻页">›</button></div></div></div>
+      <div class="usage-note"><p id="usageMessage" role="status" hidden></p><button id="usageRetry" type="button" class="button plain" hidden>重试</button></div>
+    </section>
+
+    <section id="comparisonSection" class="results-section" aria-labelledby="comparisonTitle" hidden>
+      <h2 id="comparisonTitle" class="sr-only">对照结果</h2>
+      <div class="results-grid" id="results">
+        <article class="result" data-route="raw">
+          <div class="result-head"><div class="result-heading"><h3>原始转写</h3><span class="model">gpt-transcribe</span></div><button class="button plain icon-button copy" type="button" title="复制原始转写" aria-label="复制原始转写" disabled><span class="icon" data-icon="copy"></span></button></div>
+          <div class="result-body"><p class="result-text empty">等待转写</p><p class="removed-text" hidden></p></div>
+          <div class="result-foot" hidden><span class="result-meta"></span></div>
+        </article>
+        <article class="result" data-route="direct">
+          <div class="result-head"><div class="result-heading"><h3>原生润色</h3><span class="model">gpt-audio-1.5</span></div><button class="button plain icon-button copy" type="button" title="复制原生润色" aria-label="复制原生润色" disabled><span class="icon" data-icon="copy"></span></button></div>
+          <div class="result-body"><p class="result-text empty">等待润色</p><p class="removed-text" hidden></p></div>
+          <div class="result-foot" hidden><span class="result-meta"></span></div>
+        </article>
+        <article class="result" data-route="cascade">
+          <div class="result-head"><div class="result-heading"><h3 id="gptPolishTitle">转写后润色</h3><span class="model">gpt-6-luna</span></div><button class="button plain icon-button copy" type="button" title="复制转写后润色" aria-label="复制转写后润色" disabled><span class="icon" data-icon="copy"></span></button></div>
+          <div class="result-body"><p class="result-text empty">等待润色</p><p class="removed-text" hidden></p></div>
+          <div class="result-foot" hidden><span class="result-meta"></span></div>
+        </article>
+        <article class="result" data-route="deepseek" hidden>
+          <div class="result-head"><div class="result-heading"><h3>DeepSeek 润色</h3><span class="model">deepseek-flash</span></div><button class="button plain icon-button copy" type="button" title="复制 DeepSeek 结果" aria-label="复制 DeepSeek 结果" disabled><span class="icon" data-icon="copy"></span></button></div>
+          <div class="result-body"><p class="result-text empty">等待润色</p><p class="removed-text" hidden></p></div>
+          <div class="result-foot" hidden><span class="result-meta"></span></div>
+        </article>
+        <article class="result reference-result" data-route="reference" hidden>
+          <div class="result-head"><div class="result-heading"><h3>Typeless</h3><span class="model">手动录入</span></div><button class="button plain icon-button copy" type="button" title="复制 Typeless 结果" aria-label="复制 Typeless 结果" disabled><span class="icon" data-icon="copy"></span></button></div>
+          <div class="result-body"><p class="result-text"></p><p class="removed-text" hidden></p></div>
+          <div class="result-foot" hidden><span class="result-meta"></span></div>
+        </article>
+      </div>
+      <div class="results-actions">
+        <button type="button" class="button plain" id="openReference">添加 Typeless 结果</button>
+        <span id="resultStatus" class="result-status" role="status" hidden></span>
+        <label class="switch-field"><input type="checkbox" id="showChanges" disabled><span class="switch" aria-hidden="true"></span><span>标出差异</span></label>
+      </div>
+    </section>
+    <section id="voiceSection" class="results-section" aria-labelledby="voiceTitle" hidden>
+      <h2 id="voiceTitle" class="sr-only">翻译结果</h2>
+      <div class="results-grid single-result">
+        <article class="result">
+          <div class="result-head"><div class="result-heading"><h3 id="voiceRoute">翻译</h3><span class="model">gpt-transcribe + gpt-6-luna</span></div><button class="button plain icon-button" id="copyVoice" type="button" title="复制结果" aria-label="复制结果" disabled><span class="icon" data-icon="copy"></span></button></div>
+          <div class="result-body"><p class="result-text empty" id="voiceText">等待处理</p></div>
+          <div class="result-foot" id="voiceFoot" hidden><span id="voiceTime"></span></div>
+        </article>
+      </div>
+      <span id="voiceStatus" class="result-status voice-status" role="status" hidden></span>
+    </section>
+  </main>
+
+  <aside class="inspector" aria-label="详情与快捷键">
+    <section id="usageDayPanel" aria-labelledby="usageDayTitle">
+      <h2 class="inspector-heading" id="usageDayHeading">当日使用</h2>
+      <h3 id="usageDayTitle">—</h3>
+      <dl class="usage-breakdown">
+        <div><dt>口述</dt><dd id="usageDictate">—</dd></div>
+        <div><dt>语音对照</dt><dd id="usageCompare">—</dd></div>
+        <div><dt>翻译</dt><dd id="usageTranslate">—</dd></div>
+        <div><dt>随便问</dt><dd id="usageAsk">—</dd></div>
+      </dl>
+    </section>
+    <section class="audio-panel" id="audioPanel" aria-labelledby="audioHeading" hidden>
+      <h2 id="audioHeading" class="inspector-heading">当前录音</h2>
+      <div class="audio-head">
+        <div class="audio-identity"><span class="icon" id="fileIcon" data-icon="file-audio" aria-hidden="true"></span><h3 id="audioName">未载入音频</h3></div>
+        <button class="button plain icon-button" id="clearAudio" type="button" title="移除音频" aria-label="移除音频" hidden><span class="icon" data-icon="x"></span></button>
+      </div>
+      <p id="audioInfo">拖入音频文件，或直接录音</p>
+      <div class="transport">
+        <button class="button play-button icon-button" type="button" id="play" title="播放" aria-label="播放" disabled><span class="icon" id="playIcon" data-icon="play"></span></button>
+        <div class="wave-track" id="waveTrack">
+          <div class="wave-bars" id="waveBars" aria-hidden="true"></div>
+          <input id="seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="播放位置" disabled>
+        </div>
+        <audio id="player" preload="metadata"></audio>
+      </div>
+      <div class="time-readout"><span id="currentTime">00:00</span><span id="duration">00:00</span></div>
+
+      <div class="audio-options">
+        <button type="button" class="button plain" id="pickAudio"><span class="icon" data-icon="folder-open"></span>导入音频</button>
+        <input type="file" accept="audio/*,.wav,.mp3,.m4a,.webm,.ogg,.flac" id="audioFile" hidden>
+        <details class="terms"><summary><span class="icon" data-icon="text-aa"></span>词表</summary><input id="vocabulary" type="text" aria-label="词表" placeholder="例如 Anki、Obsidian" maxlength="1000" autocomplete="off" spellcheck="false"></details>
+      </div>
+      <label id="comparisonSetup" class="translation-control" hidden>
+        <span>对照方式</span>
+        <select id="comparisonMode">
+          <option value="standard">GPT 路线对照</option>
+          <option value="three">三方对照</option>
+        </select>
+      </label>
+      <label id="translationControl" class="translation-control" hidden><span>翻译为</span><select id="activeTarget" aria-label="翻译目标"></select></label>
+      <button class="button primary" id="compare" type="button" disabled><span class="icon" id="compareIcon" data-icon="arrows-left-right"></span><span id="compareLabel">开始对照</span></button>
+    </section>
+    <section class="shortcut-section" aria-labelledby="shortcutHeading">
+      <h2 id="shortcutHeading" class="inspector-heading">快捷键</h2>
+      <div id="inspectorShortcuts"></div>
+    </section>
+  </aside>
+
+  <dialog id="quickResult" class="dialog" aria-labelledby="quickTitle">
+    <div class="dialog-header"><h2 id="quickTitle">口述结果</h2><button type="button" class="button plain icon-button" data-close="quickResult" title="关闭" aria-label="关闭"><span class="icon" data-icon="x"></span></button></div>
+    <div class="dialog-content"><textarea id="quickText" readonly aria-label="口述结果" rows="5"></textarea></div>
+    <div class="dialog-footer"><button id="quickCopy" type="button" class="button primary"><span class="icon" data-icon="copy"></span>复制</button></div>
+  </dialog>
+
+  <dialog id="settings" class="dialog preferences-dialog" aria-labelledby="settingsTitle">
+    <form id="settingsForm">
+      <div class="dialog-header"><h2 id="settingsTitle">设置</h2><button class="button plain icon-button" type="button" data-close="settings" title="关闭" aria-label="关闭设置"><span class="icon" data-icon="x"></span></button></div>
+      <div class="settings-layout">
+        <nav class="settings-nav" role="tablist" aria-label="设置分类">
+          <button class="button plain" type="button" role="tab" id="tab-shortcuts" autofocus data-settings-tab="shortcuts" aria-controls="preferences-shortcuts" aria-selected="true">快捷键</button>
+          <button class="button plain" type="button" role="tab" id="tab-language" data-settings-tab="language" aria-controls="preferences-language" aria-selected="false" tabindex="-1">语言</button>
+          <button class="button plain" type="button" role="tab" id="tab-selection-translation" data-settings-tab="selection-translation" aria-controls="preferences-selection-translation" aria-selected="false" tabindex="-1">划词翻译</button>
+          <button class="button plain" type="button" role="tab" id="tab-sound" data-settings-tab="sound" aria-controls="preferences-sound" aria-selected="false" tabindex="-1">音频</button>
+          <button class="button plain" type="button" role="tab" id="tab-general" data-settings-tab="general" aria-controls="preferences-general" aria-selected="false" tabindex="-1">常规</button>
+          <button class="button plain" type="button" role="tab" id="tab-reply" data-settings-tab="reply" aria-controls="preferences-reply" aria-selected="false" tabindex="-1">回复模式</button>
+          <button class="button plain" type="button" role="tab" id="tab-openai" data-settings-tab="openai" aria-controls="preferences-openai" aria-selected="false" tabindex="-1">OpenAI</button>
+          <button class="button plain" type="button" role="tab" id="tab-deepseek" data-settings-tab="deepseek" aria-controls="preferences-deepseek" aria-selected="false" tabindex="-1">DeepSeek</button>
+        </nav>
+        <div class="preferences-content">
+          <div id="preferences-shortcuts" role="tabpanel" aria-labelledby="tab-shortcuts">
+            <div class="preference-row shortcut-row"><span class="preference-label">语音输入</span><div id="shortcutsDictate" class="shortcut-list"></div></div>
+            <div class="preference-row shortcut-row"><span class="preference-label">翻译</span><div id="shortcutsTranslate" class="shortcut-list"></div></div>
+            <div class="preference-row shortcut-row"><span class="preference-label">划词翻译</span><div id="shortcutsSelectionTranslate" class="shortcut-list"></div></div>
+            <div class="preference-row shortcut-row"><span class="preference-label">随便问</span><div id="shortcutsAsk" class="shortcut-list"></div></div>
+            <div class="preference-row shortcut-row"><span class="preference-label">上下文回复</span><div id="shortcutsContext" class="shortcut-list"></div></div>
+            <div class="preference-row"><label class="preference-label" for="contextMethod">上下文提取方式</label><select id="contextMethod"><option value="caret">光标上方的消息</option><option value="mouse">鼠标所在文本块</option><option value="window">当前窗口可见文字</option></select></div>
+            <p id="shortcutFeedback" class="hint" role="status"></p>
+          </div>
+          <div id="preferences-language" role="tabpanel" aria-labelledby="tab-language" hidden>
+            <div class="preference-row"><label class="preference-label" for="uiLanguage">界面语言</label><select id="uiLanguage"><option value="zh-CN">简体中文</option><option value="en">English</option></select></div>
+            <div class="preference-row"><label class="preference-label" for="languageVariant">语言变体</label><select id="languageVariant"></select></div>
+            <div class="preference-row language-targets"><div class="preference-label" id="targetsLabel">翻译目标<span class="hint" id="targetCount"></span></div><div class="target-list" id="targetList" role="group" aria-labelledby="targetsLabel"></div></div>
+          </div>
+          <div id="preferences-selection-translation" role="tabpanel" aria-labelledby="tab-selection-translation" hidden>
+            <div class="preference-row"><label class="preference-label" for="selectionTranslationProvider">翻译服务</label><select id="selectionTranslationProvider" disabled><option value="openai">GPT (OpenAI)</option><option value="deepseek">DeepSeek</option></select></div>
+            <div class="preference-row"><label class="preference-label" for="selectionTranslationModel">翻译模型</label><select id="selectionTranslationModel" disabled></select></div>
+            <div class="preference-row"><label class="preference-label" for="selectionTranslationTarget">翻译目标</label><select id="selectionTranslationTarget" disabled></select></div>
+            <p id="selectionTranslationFeedback" class="hint" role="status"></p>
+          </div>
+          <div id="preferences-sound" role="tabpanel" aria-labelledby="tab-sound" hidden>
+            <div class="preference-row"><label class="preference-label" for="microphone">麦克风</label><div class="preference-control"><select id="microphone"></select><button class="button plain" type="button" id="refreshMicrophones">刷新设备</button></div></div>
+            <label class="preference-row"><span class="preference-label">交互提示音</span><span class="switch-field"><input type="checkbox" id="interactionSound"><span class="switch" aria-hidden="true"></span></span></label>
+            <label class="preference-row"><span class="preference-label">录音时静音其他音频</span><span class="switch-field"><input type="checkbox" id="muteDuringRecording"><span class="switch" aria-hidden="true"></span></span></label>
+            <p id="soundFeedback" class="hint" role="status"></p>
+          </div>
+          <div id="preferences-general" role="tabpanel" aria-labelledby="tab-general" hidden>
+            <fieldset class="theme-field appearance"><legend>外观</legend><div class="segmented">
+              <label><input type="radio" name="theme" value="system" checked><span><span class="icon" data-icon="monitor"></span>跟随系统</span></label>
+              <label><input type="radio" name="theme" value="light"><span><span class="icon" data-icon="sun"></span>浅色</span></label>
+              <label><input type="radio" name="theme" value="dark"><span><span class="icon" data-icon="moon"></span>深色</span></label>
+            </div></fieldset>
+            <div class="preference-row"><label class="preference-label" for="dictationProvider">口述服务</label><select id="dictationProvider" disabled><option value="openai">GPT (OpenAI)</option><option value="deepseek">DeepSeek</option></select></div>
+            <div class="preference-row"><label class="preference-label" for="dictationModel">口述模型</label><select id="dictationModel" disabled></select></div>
+            <p id="dictationFeedback" class="hint" role="status"></p>
+            <div class="preference-row">
+              <label class="preference-label" for="polishStrength">口述润色</label>
+              <select id="polishStrength">
+                <option value="simple">简单润色</option>
+                <option value="formal">正规润色</option>
+                <option value="literary">大文豪模式</option>
+              </select>
+            </div>
+            <label class="preference-row"><span class="preference-label">登录 Windows 时启动应用</span><span class="switch-field"><input type="checkbox" id="startupApp"><span class="switch" aria-hidden="true"></span></span></label>
+            <p id="startupFeedback" class="hint" role="status"></p>
+          </div>
+          <div id="preferences-reply" role="tabpanel" aria-labelledby="tab-reply" hidden>
+            <div class="preference-row">
+              <label class="preference-label" for="replyPromptMode">编辑模式</label>
+              <select id="replyPromptMode" disabled>
+                <option value="normal" data-label="正常模式">正常模式</option>
+                <option value="romance" data-label="恋爱模式">恋爱模式</option>
+                <option value="debate" data-label="对线模式">对线模式</option>
+              </select>
+            </div>
+            <div class="reply-prompt-field">
+              <label class="preference-label" for="replyPrompt">提示词</label>
+              <textarea id="replyPrompt" maxlength="1600" rows="4" disabled></textarea>
+              <div class="reply-prompt-actions">
+                <p id="replyPromptFeedback" class="hint" role="status"></p>
+                <button type="button" class="button" id="saveReplyPrompt" disabled>保存提示词</button>
+              </div>
+              <p class="hint">长按口述快捷键可切换模式。</p>
+            </div>
+          </div>
+          <div id="preferences-openai" role="tabpanel" aria-labelledby="tab-openai" hidden>
+            <div class="key-field">
+              <label for="apiKey">OpenAI API 密钥</label>
+              <input id="apiKey" type="password" autocomplete="off" spellcheck="false" maxlength="512" placeholder="sk-…" aria-describedby="keyHint connectionFeedback">
+              <p class="hint" id="keyHint">密钥由 Windows 加密保存，重启后可继续使用。</p>
+              <div class="connection-test">
+                <button type="button" class="button" id="testConnection" disabled>测试连接</button>
+                <span id="connectionFeedback" role="status" aria-live="polite" aria-atomic="true"></span>
+              </div>
+            </div>
+            <div class="preference-row"><label class="preference-label" for="model-direct">原生润色模型</label><select id="model-direct" data-model-role="direct" disabled></select></div>
+            <div class="preference-row"><label class="preference-label" for="model-cascade">转写后润色</label><select id="model-cascade" data-model-role="cascade" disabled></select></div>
+            <div class="preference-row"><label class="preference-label" for="model-translate">翻译</label><select id="model-translate" data-model-role="translate" disabled></select></div>
+            <div class="preference-row"><label class="preference-label" for="model-ask">随便问</label><select id="model-ask" data-model-role="ask" disabled></select></div>
+            <div class="preference-row"><label class="preference-label" for="model-context">上下文回复</label><select id="model-context" data-model-role="context" disabled></select></div>
+          </div>
+          <div id="preferences-deepseek" role="tabpanel" aria-labelledby="tab-deepseek" hidden>
+            <div class="key-field">
+              <label for="deepseekKey">DeepSeek API 密钥</label>
+              <input id="deepseekKey" type="password" autocomplete="off" spellcheck="false" maxlength="512" placeholder="sk-…" aria-describedby="deepseekHint deepseekFeedback">
+              <p class="hint" id="deepseekHint">密钥由 Windows 加密保存，重启后可继续使用。</p>
+              <div class="connection-test">
+                <button type="button" class="button" id="deepseekTest" disabled>测试连接</button>
+                <button type="button" class="button plain" id="deepseekClear" hidden>清除密钥</button>
+                <span class="connection-feedback" id="deepseekFeedback" role="status" aria-live="polite" aria-atomic="true"></span>
+              </div>
+            </div>
+            <div class="preference-row"><label class="preference-label" for="deepseekModel">DeepSeek 润色模型</label><select id="deepseekModel" disabled></select></div>
+          </div>
+        </div>
+      </div>
+      <div class="dialog-footer"><button type="button" id="clearKey" class="button plain" hidden>清除密钥</button><button type="submit" class="button primary" id="finishSettings">完成</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="referenceDialog" class="dialog" aria-labelledby="referenceTitle">
+    <form id="referenceForm">
+      <div class="dialog-header"><h2 id="referenceTitle">Typeless 结果</h2><button class="button plain icon-button" type="button" data-close="referenceDialog" title="关闭" aria-label="关闭参考结果"><span class="icon" data-icon="x"></span></button></div>
+      <div class="dialog-content">
+        <textarea id="referenceText" aria-label="Typeless 结果" placeholder="粘贴同一段录音的 Typeless 结果" maxlength="16000" rows="5"></textarea>
+      </div>
+      <div class="dialog-footer"><button type="button" id="clearReference" class="button plain" hidden>移除</button><button type="submit" class="button primary">保存</button></div>
+    </form>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden><span class="icon" data-icon="check"></span><span id="toastText"></span></div>
+</body>
+</html>
