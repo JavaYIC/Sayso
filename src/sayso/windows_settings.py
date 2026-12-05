@@ -149,6 +149,58 @@ class KbdData(ct.Structure):
     ]
 
 
+class KeyboardInput(ct.Structure):
+    _fields_ = [
+        ("vk", win.WORD), ("scan", win.WORD), ("flags", win.DWORD),
+        ("time", win.DWORD), ("extra", ct.c_size_t),
+    ]
+
+
+class MouseInput(ct.Structure):
+    _fields_ = [
+        ("x", win.LONG), ("y", win.LONG), ("data", win.DWORD),
+        ("flags", win.DWORD), ("time", win.DWORD), ("extra", ct.c_size_t),
+    ]
+
+
+class InputValue(ct.Union):
+    # SendInput expects the full union size, including its mouse member.
+    _fields_ = [("keyboard", KeyboardInput), ("mouse", MouseInput)]
+
+
+class Input(ct.Structure):
+    _fields_ = [("type", win.DWORD), ("value", InputValue)]
+
+
+class AltShortcutFilter:
+    """Keep a recognized Alt chord from moving focus to the system menu."""
+
+    def __init__(self):
+        self.deferred = {}
+        self.swallow_release = set()
+
+    def suppress(self, code, down, event, *, defer_alt, matched, replay):
+        if code in self.swallow_release:
+            if not down:
+                self.swallow_release.remove(code)
+            return True
+        if code in self.deferred:
+            if not down:
+                self.swallow_release.update(self.deferred.keys() - {code})
+                self.deferred.clear()
+            return True
+        if not down:
+            return False
+        if defer_alt or (self.deferred and matched):
+            self.deferred[code] = event
+            return True
+        if self.deferred:
+            deferred = tuple(self.deferred.values())
+            self.deferred.clear()
+            return replay(*deferred, event)
+        return False
+
+
 class KeyboardListener:
     def __init__(self, matcher, publish):
         self.matcher = matcher
@@ -164,7 +216,8 @@ class KeyboardListener:
         return self.ready.is_set() and not self.error and self.thread.is_alive()
 
     def _run(self):
-        # The callback observes configured gestures and always forwards the input.
+        # Keep Alt shortcuts away from the foreground menu. If the user
+        # extends one into an unbound chord, pass its keys through in order.
         hook = None
         try:
             user32 = ct.WinDLL("user32", use_last_error=True)
@@ -185,11 +238,34 @@ class KeyboardListener:
             kernel32.GetModuleHandleW.restype = win.HMODULE
             kernel32.GetCurrentThreadId.restype = win.DWORD
             user32.GetForegroundWindow.restype = win.HWND
+            user32.GetWindowThreadProcessId.argtypes = (win.HWND, ct.POINTER(win.DWORD))
+            user32.GetAsyncKeyState.argtypes = (ct.c_int,)
+            user32.GetAsyncKeyState.restype = ct.c_short
+            user32.SendInput.argtypes = (win.UINT, ct.POINTER(Input), ct.c_int)
+            user32.SendInput.restype = win.UINT
             user32.SetTimer.argtypes = (win.HWND, ct.c_size_t, win.UINT, ct.c_void_p)
             user32.SetTimer.restype = ct.c_size_t
             user32.KillTimer.argtypes = (win.HWND, ct.c_size_t)
             timer = 0
             escape_down = False
+            alt_shortcuts = AltShortcutFilter()
+
+            def replay_alt_chord(*keys):
+                # Reinsert the downs in one batch to keep their order. The
+                # original ups pass through and the matcher ignores injection.
+                events = (Input * len(keys))()
+                for event, (vk, scan, flags, extra) in zip(events, keys):
+                    event.type = 1  # INPUT_KEYBOARD
+                    event.value.keyboard = KeyboardInput(vk, scan, flags & 1, 0, extra)
+                return user32.SendInput(len(keys), events, ct.sizeof(Input)) == len(keys)
+
+            def external_foreground():
+                hwnd = user32.GetForegroundWindow()
+                pid = win.DWORD()
+                if not hwnd or not user32.GetWindowThreadProcessId(hwnd, ct.byref(pid)):
+                    return False
+                # Sayso's own window needs these events for editing shortcuts.
+                return pid.value != os.getpid()
 
             def emit(mode, now):
                 anchor = None
@@ -214,6 +290,7 @@ class KeyboardListener:
                         now = time.monotonic()
                         previous_deadline = matcher.hold_deadline
                         pressed = message in (0x100, 0x104)
+                        new_press = pressed and code not in matcher.pressed
                         mode = matcher.transition(code, pressed, now)
                         if matcher.hold_deadline != previous_deadline:
                             if timer:
@@ -227,6 +304,21 @@ class KeyboardListener:
                             if pressed and not escape_down:
                                 emit("escape", now)
                             escape_down = pressed
+                        matched = matcher.pending is not None and code in matcher.pending
+                        defer_alt = False
+                        if matcher.allow_hold and new_press and matched and code in ("AltLeft", "AltRight"):
+                            # AltGr can have a synthetic left Ctrl that our
+                            # physical shortcut matcher never sees.
+                            untracked_control = any(
+                                user32.GetAsyncKeyState(vk) < 0 and control_code not in matcher.pressed
+                                for vk, control_code in ((0xa2, "ControlLeft"), (0xa3, "ControlRight"))
+                            )
+                            defer_alt = not untracked_control and external_foreground()
+                        if alt_shortcuts.suppress(
+                            code, pressed, (item.vk, item.scan, item.flags, item.extra),
+                            defer_alt=defer_alt, matched=matched, replay=replay_alt_chord,
+                        ):
+                            return 1
                 return forward(hook, action, message, data)
 
             message = win.MSG()
