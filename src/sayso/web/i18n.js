@@ -75,6 +75,17 @@ const en = {
   "拖入音频文件，或直接录音": "Drop an audio file or record",
   "移除音频": "Remove audio", "播放": "Play", "暂停": "Pause", "播放位置": "Playback position",
   "词表": "Terms", "例如 Anki、Obsidian": "e.g. Anki, Obsidian", "开始对照": "Compare",
+  "词典": "Dictionary", "词条": "Term", "输入词条": "Enter a term", "添加": "Add",
+  "还没有词条": "No terms yet", "移除词条": "Remove term", "临时词汇": "Temporary terms",
+  "词条来源": "Term source", "全部": "All", "手动添加": "Manually added", "自动添加": "Auto-added",
+  "还没有手动添加的词条": "No manually added terms yet", "还没有自动添加的词条": "No auto-added terms yet",
+  "已自动添加": "Automatically added", "撤销": "Undo",
+  "词典未能保存。": "Could not save the dictionary.",
+  "单个词条最多 64 个字符。": "Each term can contain up to 64 characters.",
+  "词条包含无法保存的字符。": "This term contains characters that cannot be saved.",
+  "这个词条已存在。": "This term is already saved.",
+  "词典最多保存 1000 个字符。": "The dictionary holds up to 1,000 characters.",
+  "词典和临时词汇合计最多 1000 个字符。": "The dictionary and temporary terms can total up to 1,000 characters.",
   "正在对照": "Comparing", "正在翻译": "Translating", "正在回答": "Answering",
   "翻译为": "Translate to", "翻译结果": "Translation", "提问": "Ask",
   "回答": "Answer", "回答结果": "Answer", "等待处理": "Waiting", "复制结果": "Copy result",
@@ -170,7 +181,7 @@ export function setLocale(next) { locale = next === "en" ? "en" : "zh-CN"; }
 export function t(text) { return locale === "en" ? (en[text] || text) : text; }
 
 const sourceText = new WeakMap();
-const skip = ".result-text, .removed-text, #audioName, #audioInfo, #noticeText, #toastText, #targetList, select, textarea, script, style, #activeTarget";
+const skip = ".result-text, .removed-text, [data-dictionary-term], #audioName, #audioInfo, #noticeText, #toastText, #targetList, select, textarea, script, style, #activeTarget";
 export function translateStatic() {
   document.documentElement.lang = locale;
   document.title = t("Sayso");

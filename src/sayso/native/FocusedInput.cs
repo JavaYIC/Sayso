@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Automation;
+using System.Windows.Automation.Text;
 using System.Windows.Forms;
 
 namespace Shenggao.Native
@@ -26,8 +27,9 @@ namespace Shenggao.Native
         [DllImport("oleacc.dll")]
         private static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint id, ref Guid iid,
             [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible root);
-        private static bool FocusedWebText(IntPtr hwnd)
+        private static bool FocusedWebText(IntPtr hwnd, out string value, bool readValue = false)
         {
+            value = null;
             Guid iid = typeof(Accessibility.IAccessible).GUID;
             Accessibility.IAccessible node;
             if (AccessibleObjectFromWindow(hwnd,0xfffffffc,ref iid,out node)!=0 || node==null) return false;
@@ -38,9 +40,11 @@ namespace Shenggao.Native
                 if (next!=null && !Object.ReferenceEquals(next,node)) { node=next; continue; }
                 object child=focus is int ? focus : 0;
                 int state=Convert.ToInt32(node.get_accState(child));
-                return Convert.ToInt32(node.get_accRole(child))==(int)AccessibleRole.Text &&
+                bool editable = Convert.ToInt32(node.get_accRole(child))==(int)AccessibleRole.Text &&
                     (state & (int)AccessibleStates.Focused)!=0 &&
                     (state & (int)(AccessibleStates.ReadOnly|AccessibleStates.Protected|AccessibleStates.Unavailable))==0;
+                if (editable && readValue) value = node.get_accValue(child);
+                return editable;
             }
             return false;
         }
@@ -63,6 +67,12 @@ namespace Shenggao.Native
         private static extern IntPtr SendEditText(IntPtr w, uint message, IntPtr undo, string text, uint flags, uint timeout, out IntPtr ignored);
         [DllImport("user32", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
         private static extern IntPtr GetPasswordChar(IntPtr w, uint message, IntPtr a, IntPtr b, uint flags, uint timeout, out IntPtr result);
+        [DllImport("user32", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
+        private static extern IntPtr SendEditRange(IntPtr w, uint message, out int start, out int end,
+            uint flags, uint timeout, out IntPtr result);
+        [DllImport("user32", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr ReadEditText(IntPtr w, uint message, IntPtr capacity, StringBuilder text,
+            uint flags, uint timeout, out IntPtr result);
         [DllImport("user32")] private static extern uint SendInput(uint count, [In] KeyInput[] input, int size);
         [DllImport("user32")] private static extern short GetAsyncKeyState(int key);
         // INPUT is a DWORD followed by an aligned union the size of MOUSEINPUT.
@@ -133,7 +143,8 @@ namespace Shenggao.Native
                     editable=Object.Equals(readOnly,false) && (props.ControlType==ControlType.Edit ||
                         props.ControlType==ControlType.Document || props.ControlType==ControlType.ComboBox);
                 }
-                if (!editable && !(target.browser && FocusedWebText(focus))) return null;
+                string ignoredValue;
+                if (!editable && !(target.browser && FocusedWebText(focus, out ignoredValue))) return null;
                 target.automationId = element.GetRuntimeId();
                 if (target.automationId == null || target.automationId.Length == 0 || foreground != GetForegroundWindow()) return null;
                 return target;
@@ -174,7 +185,179 @@ namespace Shenggao.Native
         {
             return new KeyInput {type=1, value = new InputUnion {keyboard = new KeyboardData {scan=ch, flags=up ? 6u : 4u}} };
         }
-        private static string Normalize(string text) {return text.Replace("\r\n","\n").Replace('\r','\n');}
+        internal static string Normalize(string text) {return text.Replace("\r\n","\n").Replace('\r','\n');}
+
+        internal bool IsBrowser { get { return browser; } }
+
+        internal string NormalizeCorrectionText(string value)
+        {
+            string text = Normalize(value);
+            if (!browser) return text;
+            // Ignore only boundary scaffolding, preserving an internal soft
+            // word boundary, joiners, and embedded object markers.
+            return text.Replace('\u00a0', ' ').Trim('\u200b', '\ufeff');
+        }
+
+        internal sealed class CorrectionSnapshot
+        {
+            internal readonly string Text;
+            internal readonly int SelectionStart, SelectionLength;
+
+            internal CorrectionSnapshot(string text, int selectionStart = -1, int selectionLength = 0)
+            {
+                Text = text;
+                SelectionStart = selectionStart;
+                SelectionLength = selectionLength;
+            }
+        }
+
+        internal CorrectionSnapshot ReadCorrectionSnapshot(int maximum)
+        {
+            if (!HasSameWindowFocus()) return null;
+            if (nativeEdit) return ReadNativeCorrectionSnapshot(maximum);
+            try { return ReadAutomationCorrectionSnapshot(maximum); }
+            catch (ElementNotAvailableException) { return null; }
+            catch (InvalidOperationException) { return null; }
+            catch (COMException) { return null; }
+        }
+
+        private CorrectionSnapshot ReadAutomationCorrectionSnapshot(int maximum)
+        {
+            var element = AutomationElement.FocusedElement;
+            if (element == null) return null;
+            var props = element.Current;
+            if (!MatchesAutomationEditor(element)) return null;
+            bool editControl = props.ControlType == ControlType.Edit || props.ControlType == ControlType.ComboBox;
+            bool recognized = editControl || props.ControlType == ControlType.Document;
+            CorrectionSnapshot snapshot = null;
+            if (recognized) {
+                object valueProvider, textProvider;
+                var value = element.TryGetCurrentPattern(ValuePattern.Pattern, out valueProvider) ? (ValuePattern)valueProvider : null;
+                if (value != null && value.Current.IsReadOnly) return null;
+                if (element.TryGetCurrentPattern(TextPattern.Pattern, out textProvider)) {
+                    var pattern = (TextPattern)textProvider;
+                    try {
+                        var range = pattern.DocumentRange;
+                        var isReadOnly = range.GetAttributeValue(TextPattern.IsReadOnlyAttribute);
+                        if (Object.Equals(isReadOnly, true) && value == null) return null;
+                        if (Object.Equals(isReadOnly, false) || (value != null && !Object.Equals(isReadOnly, true))) {
+                            string text = range.GetText(maximum + 1);
+                            if (text != null && text.Length > maximum) return null;
+                            if (text != null) snapshot = ReadCorrectionRange(pattern, range, text, maximum);
+                        }
+                    } catch (ElementNotAvailableException) { return null; }
+                    catch (InvalidOperationException) { }  // A separate writable ValuePattern can still work.
+                    catch (COMException) { }
+                }
+                if (value != null && (snapshot == null || (browser && IsPresentationOnly(snapshot.Text)))) {
+                    // An empty/rich placeholder from TextPattern need not represent
+                    // the editor's value. The same writable control can report it directly.
+                    try {
+                        string text = value.Current.Value;
+                        if (text != null && text.Length > maximum) return null;
+                        if (text != null) snapshot = new CorrectionSnapshot(NormalizeCorrectionText(text));
+                    } catch (InvalidOperationException) { }
+                    catch (COMException) { }
+                }
+            }
+            if (snapshot == null && browser && HasSameWindowFocus()) {
+                // MSAA can expose the focused text leaf behind a UIA host pane.
+                // Read only the focused, unprotected, editable Text value.
+                string text;
+                if (FocusedWebText(Focus, out text, true) && text != null && text.Length <= maximum)
+                    snapshot = new CorrectionSnapshot(NormalizeCorrectionText(text));
+            }
+            if (snapshot == null || !HasSameWindowFocus() ||
+                !MatchesAutomationEditor(AutomationElement.FocusedElement) || !HasSameWindowFocus()) return null;
+            return snapshot;
+        }
+
+        private bool MatchesAutomationEditor(AutomationElement element)
+        {
+            if (element == null) return false;
+            var props = element.Current;
+            return props.HasKeyboardFocus && props.IsEnabled && !props.IsPassword &&
+                   automationId.SequenceEqual(element.GetRuntimeId());
+        }
+
+        private static bool IsPresentationOnly(string text)
+        {
+            return text.All(ch => Char.IsWhiteSpace(ch) || ch == '\u200b' || ch == '\ufeff' || ch == '\ufffc');
+        }
+
+        private CorrectionSnapshot ReadNativeCorrectionSnapshot(int maximum)
+        {
+            // Use system-marshalled messages with a size and time limit.
+            const uint flags = 0x22, milliseconds = 40;
+            IntPtr mask, ignored, copied;
+            if ((GetStyle(Focus, -16) & (0x20 | 0x800)) != 0 ||
+                GetPasswordChar(Focus, 0xd2, IntPtr.Zero, IntPtr.Zero, flags, milliseconds, out mask) == IntPtr.Zero ||
+                mask != IntPtr.Zero) return null;
+
+            int start, end, currentStart, currentEnd;
+            var buffer = new StringBuilder(maximum + 2);
+            if (SendEditRange(Focus, 0xb0, out start, out end, flags, milliseconds, out ignored) == IntPtr.Zero ||
+                ReadEditText(Focus, 0x0d, new IntPtr(buffer.Capacity), buffer, flags, milliseconds, out copied) == IntPtr.Zero ||
+                copied.ToInt64() > maximum || !HasSameWindowFocus() ||
+                SendEditRange(Focus, 0xb0, out currentStart, out currentEnd, flags, milliseconds, out ignored) == IntPtr.Zero ||
+                start != currentStart || end != currentEnd || (GetStyle(Focus, -16) & (0x20 | 0x800)) != 0 ||
+                GetPasswordChar(Focus, 0xd2, IntPtr.Zero, IntPtr.Zero, flags, milliseconds, out mask) == IntPtr.Zero ||
+                mask != IntPtr.Zero ||
+                !HasSameWindowFocus()) return null;
+
+            string text = buffer.ToString();
+            if (start < 0 || end < start || end > text.Length) return null;
+            return new CorrectionSnapshot(Normalize(text), Normalize(text.Substring(0, start)).Length,
+                                        Normalize(text.Substring(start, end - start)).Length);
+        }
+
+        private CorrectionSnapshot ReadCorrectionRange(TextPattern pattern, TextPatternRange range, string current, int maximum)
+        {
+            string text = NormalizeCorrectionText(current);
+            try {
+                var selection = pattern.GetSelection();
+                if (selection != null && selection.Length == 1) {
+                    var left = range.Clone();
+                    left.MoveEndpointByRange(TextPatternRangeEndpoint.End, selection[0], TextPatternRangeEndpoint.Start);
+                    string before = left.GetText(maximum + 1);
+                    string selected = selection[0].GetText(maximum + 1);
+                    if (before != null && selected != null &&
+                        NormalizeReadbackRun(current).StartsWith(NormalizeReadbackRun(before + selected), StringComparison.Ordinal)) {
+                        // Normalize selection offsets relative to the full value, not independent ranges.
+                        int goneFromStart = browser ? current.Length - current.TrimStart('\u200b', '\ufeff').Length : 0;
+                        string prefix = Normalize(before);
+                        int start = Math.Max(0, Math.Min(prefix.Length - goneFromStart, text.Length));
+                        int end = Math.Max(start, Math.Min(Normalize(before + selected).Length - goneFromStart, text.Length));
+                        if (start == end && selected.Length != 0) return new CorrectionSnapshot(text);
+                        return new CorrectionSnapshot(text, start, end - start);
+                    }
+                }
+            } catch (InvalidOperationException) { }  // Some providers expose text but no reliable range.
+            catch (COMException) { }
+            return new CorrectionSnapshot(text);
+        }
+
+        private string NormalizeReadbackRun(string text)
+        {
+            text = Normalize(text);
+            return browser ? text.Replace('\u00a0', ' ') : text;
+        }
+
+        internal bool HasSameWindowFocus()
+        {
+            IntPtr foreground, focus;
+            return TryFocus(out foreground, out focus) && foreground == Foreground && focus == Focus;
+        }
+
+        internal bool CanRetryCorrectionRead()
+        {
+            if (!browser || !HasSameWindowFocus()) return false;
+            try {
+                return MatchesAutomationEditor(AutomationElement.FocusedElement) && HasSameWindowFocus();
+            } catch (ElementNotAvailableException) { return false; }
+            catch (InvalidOperationException) { return false; }
+            catch (COMException) { return false; }
+        }
         internal bool RestoreAfterPasteClick(IntPtr popup)
         {
             // A click on a nonactivating tool window can momentarily clear the

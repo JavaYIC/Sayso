@@ -88,7 +88,12 @@ function loadShortcuts(saved) {
 }
 
 export function remember() {
-  try { localStorage.setItem("shenggao-preferences", JSON.stringify(prefs)); } catch {}
+  try {
+    localStorage.setItem("shenggao-preferences", JSON.stringify(prefs));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function selectedTarget() {

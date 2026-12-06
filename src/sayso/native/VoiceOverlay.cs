@@ -315,6 +315,8 @@ namespace Shenggao.Native
         private readonly Action<string> stopped,cancelled;
         private readonly object sync=new object();
         private readonly List<ResultBox> results=new List<ResultBox>();
+        private readonly DictationMediaPause media=new DictationMediaPause();
+        private readonly DictationCorrectionWatch corrections;
         private string active="", stage="";
         private bool english,dark,closed;
         private Screen monitor;
@@ -322,7 +324,11 @@ namespace Shenggao.Native
         private RecordingBar hud;
         private float level;
         private bool posted;
-        public DictationOverlay(Form ownerForm,Action<string> onStop,Action<string> onCancel=null) {owner=ownerForm;stopped=onStop;cancelled=onCancel;}
+        public DictationOverlay(Form ownerForm,Action<string> onStop,Action<string> onCancel=null,
+                                Action<string> onCorrection=null,Action<string> onCorrectionTrace=null) {
+            owner=ownerForm;stopped=onStop;cancelled=onCancel;
+            corrections=new DictationCorrectionWatch(onCorrection,onCorrectionTrace);
+        }
 
         private void OnUi(Action act) {
             if (owner.IsDisposed || !owner.IsHandleCreated) return;
@@ -331,14 +337,16 @@ namespace Shenggao.Native
         }
         private void CloseHud() { if (hud!=null) { hud.Dispose(); hud=null; } }
         private void CloseResults() { foreach(var item in results.ToArray()) item.Close(); results.Clear(); }
-        public void Start(string token,bool en,bool night)
+        public void Start(string token,bool en,bool night,bool pauseMusic=false)
         {
             if(String.IsNullOrWhiteSpace(token)) return;
             lock(sync) {
                 if(closed) return;
+                corrections.Cancel();
                 active=token; stage="starting"; target=null; english=en; dark=night; level=0; posted=false;
                 var foreground=FocusedInput.GetForegroundWindow();
                 monitor=foreground!=IntPtr.Zero ? Screen.FromHandle(foreground) : Screen.FromPoint(Cursor.Position);
+                if(pauseMusic) media.Start(); else media.Stop();
             }
             var initial=FocusedInput.Capture();
             lock(sync) if(active==token && stage=="starting") target=initial;
@@ -377,6 +385,7 @@ namespace Shenggao.Native
             lock(sync) {
                 if(closed || active!=token || (stage!="starting" && stage!="recording")) return;
                 stage="generating";
+                media.Stop();
             }
             OnUi(delegate {
                 lock(sync) {
@@ -390,18 +399,37 @@ namespace Shenggao.Native
             var edit=FocusedInput.Capture();
             lock(sync) if(active==token && stage=="generating" && !closed && edit!=null) target=edit;
         }
-        public string Finish(string token,string text)
+        public string Finish(string token,string text,bool learn=false)
         {
-            if (String.IsNullOrWhiteSpace(text)) { Cancel(token); return "stale"; }
-            FocusedInput captured;
-            lock(sync) {
-                if(closed || active!=token || stage=="finishing") return "stale";
-                captured=target; stage="finishing";
+            if (String.IsNullOrWhiteSpace(text)) {
+                if (learn) corrections.Trace("finish_empty");
+                Cancel(token);
+                return "stale";
             }
-            bool sent=captured!=null && captured.InsertDictation(text, delegate {
-                lock(sync) return !closed && active==token && stage=="finishing";
-            });
-            return Complete(token,sent?null:text,false) ? (sent?"inserted":"popup") : "stale";
+            FocusedInput captured;
+            DictationCorrectionWatch.Observation observation;
+            lock(sync) {
+                if(closed || active!=token || stage=="finishing") {
+                    if (learn) corrections.Trace("finish_stale");
+                    return "stale";
+                }
+                captured=target; stage="finishing";
+                observation=learn ? corrections.Begin(captured,text) : null;
+            }
+            observation=DictationCorrectionWatch.WaitForBaseline(observation);
+            bool confirmed=false;
+            try {
+                bool sent=captured!=null && captured.InsertDictation(text, delegate {
+                    lock(sync) return !closed && active==token && stage=="finishing";
+                });
+                if (!Complete(token,sent?null:text,false)) return "stale";
+                confirmed=sent;
+                return sent?"inserted":"popup";
+            } finally {
+                corrections.Confirm(observation,confirmed);
+                if (learn && observation == null)
+                    corrections.Trace(confirmed ? "insertion_unwatched" : "insertion_not_sent");
+            }
         }
         public void Fail(string token,string message) { Complete(token,message,true); }
         public bool NoSpeech(string token) { return Complete(token,null,false,true); }
@@ -411,6 +439,7 @@ namespace Shenggao.Native
             lock(sync) {
                 if(closed || active!=token) return false;
                 active=""; stage=""; target=null; display=monitor; en=english; night=dark;
+                media.Stop();
             }
             OnUi(delegate {
                 lock(sync) {
@@ -430,9 +459,13 @@ namespace Shenggao.Native
             });
             return true;
         }
-        public void Cancel(string token) {Complete(token,null,false);}
+        public void Cancel(string token) {
+            lock(sync) if(active==token) corrections.Cancel();
+            Complete(token,null,false);
+        }
         public void Dispose() {
-            lock(sync) {closed=true; active=""; stage=""; target=null;}
+            lock(sync) {closed=true; active=""; stage=""; target=null; corrections.Cancel(); media.Stop();}
+            media.WaitForRelease();
             OnUi(delegate {CloseHud(); CloseResults();});
         }
     }

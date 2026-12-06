@@ -17,6 +17,7 @@
     <nav class="mode-nav" aria-label="工作模式">
       <button class="button plain" type="button" data-mode="usage" title="首页" aria-label="首页" aria-pressed="true"><span class="icon" data-icon="heatmap"></span><span class="sidebar-label">首页</span></button>
       <button class="button plain" type="button" data-mode="dictate" title="语音对照" aria-label="语音对照" aria-pressed="false"><span class="icon" data-icon="waveform"></span><span class="sidebar-label">语音对照</span></button>
+      <button class="button plain" type="button" data-mode="dictionary" title="词典" aria-label="词典" aria-pressed="false"><span class="icon" data-icon="book" aria-hidden="true"></span><span class="sidebar-label">词典</span></button>
       <button class="button plain" type="button" data-mode="translate" title="翻译" aria-label="翻译" aria-pressed="false"><span class="icon" data-icon="arrows-left-right"></span><span class="sidebar-label">翻译</span></button>
       <button class="button plain" type="button" data-mode="ask" title="随便问" aria-label="随便问" aria-pressed="false"><span class="icon" data-icon="text-aa"></span><span class="sidebar-label">随便问</span></button>
     </nav>
@@ -52,6 +53,29 @@
       <h2 id="usageStatsHeading">开口以来</h2>
 <div class="usage-cards"><div class="usage-card"><div><strong id="dictChars">—</strong> <b>字</b></div><span>口述字数</span></div><div class="usage-card" title="按每分钟键入 40 字估算"><div><strong id="dictSaved">—</strong> <b>小时</b></div><span>节省时间</span></div><div class="usage-card"><div><strong id="dictRate">—</strong> <b>字/分</b></div><span>平均口述速度</span></div><div class="usage-card"><div><strong id="dictTime">—</strong> <b>小时</b></div><span>总口述时间</span></div></div><div class="usage-sheet"><div class="usage-metrics"><div><div><strong id="usageActiveDays">—</strong> <b>天</b></div><span>活跃天数</span></div><div><div><strong id="currentRun">—</strong> <b>天</b></div><span>当前连续天数</span></div><div><div><strong id="longestRun">—</strong> <b>天</b></div><span>最长连续天数</span></div></div><div id="usageCalendarScroll" class="usage-scroll"><div id="usageCalendar" class="usage-calendar" role="group" aria-label="每日使用次数"></div></div><div class="usage-foot"><div class="usage-legend"><span>少</span><span class="usage-swatches" aria-hidden="true"><i data-level="1"></i><i data-level="2"></i><i data-level="3"></i><i data-level="4"></i></span><span>多</span></div><div class="usage-paging"><button id="olderWeeks" class="button plain" aria-label="向前翻页">‹</button><button id="newerWeeks" class="button plain" aria-label="向后翻页">›</button></div></div></div>
       <div class="usage-note"><p id="usageMessage" role="status" hidden></p><button id="usageRetry" type="button" class="button plain" hidden>重试</button></div>
+    </section>
+
+    <section id="dictionarySection" class="results-section" aria-labelledby="workspaceTitle" hidden>
+      <div class="dictionary-sheet">
+        <form id="dictionaryForm" class="dictionary-form">
+          <div class="dictionary-input">
+            <input id="dictionaryWord" type="text" aria-label="词条" placeholder="输入词条" autocomplete="off" spellcheck="false" aria-describedby="dictionaryFeedback">
+            <button id="dictionaryAdd" class="button primary" type="submit" disabled>添加</button>
+          </div>
+          <p id="dictionaryFeedback" class="dictionary-feedback" role="status"></p>
+        </form>
+        <div id="dictionaryFilter" class="dictionary-filter segmented" role="group" aria-label="词条来源">
+          <label><input type="radio" name="dictionary-source" value="all" checked><span>全部</span></label>
+          <label><input type="radio" name="dictionary-source" value="manual"><span>手动添加</span></label>
+          <label><input type="radio" name="dictionary-source" value="automatic"><span>自动添加</span></label>
+        </div>
+        <div id="dictionaryLearned" class="dictionary-learned" hidden>
+          <p role="status">已自动添加 <strong id="dictionaryLearnedWord" data-dictionary-term></strong></p>
+          <button id="dictionaryUndo" class="button plain" type="button">撤销</button>
+        </div>
+        <p id="dictionaryEmpty" class="dictionary-empty">还没有词条</p>
+        <ul id="dictionaryList" class="dictionary-list" aria-label="词条" hidden></ul>
+      </div>
     </section>
 
     <section id="comparisonSection" class="results-section" aria-labelledby="comparisonTitle" hidden>
@@ -133,7 +157,7 @@
       <div class="audio-options">
         <button type="button" class="button plain" id="pickAudio"><span class="icon" data-icon="folder-open"></span>导入音频</button>
         <input type="file" accept="audio/*,.wav,.mp3,.m4a,.webm,.ogg,.flac" id="audioFile" hidden>
-        <details class="terms"><summary><span class="icon" data-icon="text-aa"></span>词表</summary><input id="vocabulary" type="text" aria-label="词表" placeholder="例如 Anki、Obsidian" maxlength="1000" autocomplete="off" spellcheck="false"></details>
+        <details class="terms"><summary><span class="icon" data-icon="text-aa"></span>临时词汇</summary><input id="vocabulary" type="text" aria-label="临时词汇" placeholder="例如 Anki、Obsidian" maxlength="1000" autocomplete="off" spellcheck="false"></details>
       </div>
       <label id="comparisonSetup" class="translation-control" hidden>
         <span>对照方式</span>

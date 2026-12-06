@@ -107,12 +107,12 @@ class ShortcutMatcher:
                 self.held_chord = None
                 return "reply-modes-release"
             if self.pending and code in self.pending:
-                # A timer that was overtaken by key-up must not open a late picker.
-                expired = self.hold_deadline is not None and now >= self.hold_deadline
+                # A key release can arrive before Windows dispatches the hold
+                # timer. Until the picker has opened, finish the tap normally.
                 mode = self.bindings[self.pending]
                 self.pending = None
                 self.hold_deadline = None
-                return None if expired else mode
+                return mode
             return None
 
         if code in self.pressed:

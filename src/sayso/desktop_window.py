@@ -4,7 +4,10 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import re
+import sys
 import threading
+import time
 
 import webview
 
@@ -22,6 +25,18 @@ class WindowControls:
         self._reply_picker = None
         self._maximized = False
         self._minimized = False
+        self._correction_trace_path = None
+        self._correction_trace_until = 0
+        self._correction_trace_lock = threading.Lock()
+        if getattr(sys, "frozen", False) and not server.fixture:
+            folder = Path(sys.executable).resolve().parent / ".updates"
+            try:
+                expires = (folder / "correction-check.request").stat().st_mtime + 900
+                if expires > time.time():
+                    self._correction_trace_until = expires
+                    self._correction_trace_path = folder / f"correction-check-{os.getpid()}.log"
+            except OSError:
+                pass
 
     def context_reply(self, hwnd, method="caret", x=None, y=None):
         self._context.start(int(hwnd), method, x, y)
@@ -90,13 +105,41 @@ class WindowControls:
         if self._window.events.loaded.is_set():
             self._window.evaluate_js(f"void window.cancelDesktopDictation?.({json.dumps(token)})")
 
-    def voice_start(self, token, language, dark):
+    def _trace_correction(self, stage):
+        path = self._correction_trace_path
+        if path is None or time.time() >= self._correction_trace_until:
+            return
+        if not isinstance(stage, str) or not re.fullmatch(r"[a-z0-9_=, .-]{1,96}", stage):
+            return
+        try:
+            with self._correction_trace_lock, path.open("a", encoding="ascii") as trace:
+                trace.write(f"{time.time():.3f} {stage}\n")
+        except OSError:
+            pass
+
+    def _remember_correction(self, word):
+        if not self._window.events.loaded.is_set():
+            self._trace_correction("webview_unavailable")
+            return
+        try:
+            result = self._window.evaluate_js(f"window.addDictationCorrection?.({json.dumps(word)}, true)")
+            if result in ("saved", "duplicate", "full", "invalid", "storage_error"):
+                self._trace_correction("dictionary_" + result)
+            else:
+                self._trace_correction("dictionary_unavailable")
+        except Exception:
+            self._trace_correction("dictionary_bridge_error")
+
+    def voice_start(self, token, language, dark, pause_music=False):
         if not isinstance(token, str) or len(token) != 36:
             return False
         if self._overlay is None:
             from voice_overlay import VoiceOverlay
-            self._overlay = VoiceOverlay(self._window.native, self._stop_recording, self._cancel_recording)
-        self._overlay.start(token, language, bool(dark))
+            self._overlay = VoiceOverlay(
+                self._window.native, self._stop_recording, self._cancel_recording, self._remember_correction,
+                self._trace_correction if self._correction_trace_path is not None else None,
+            )
+        self._overlay.start(token, language, bool(dark), pause_music is True and not self._server.fixture)
         return True
 
     def voice_recording(self, token):
@@ -111,9 +154,11 @@ class WindowControls:
         if self._overlay:
             self._overlay.generating(token)
 
-    def voice_finish(self, token, text):
+    def voice_finish(self, token, text, learn=False):
+        self._trace_correction("voice_finish_dictate" if learn is True else "voice_finish_other")
         if self._overlay:
-            return self._overlay.finish(token, text)
+            return self._overlay.finish(token, text, learn is True)
+        self._trace_correction("voice_overlay_unavailable")
         return "stale"
 
     def voice_no_speech(self, token):
@@ -148,6 +193,27 @@ class WindowControls:
                 self._window.maximize()
         elif action == "close":
             self._window.destroy()
+
+    def install_tray_icon(self):
+        from System.Windows.Forms import ContextMenuStrip, NotifyIcon
+
+        form = self._window.native
+        menu = ContextMenuStrip()
+        menu.Items.Add("打开 Sayso").Click += lambda sender, event: self.activate()
+        menu.Items.Add("退出 Sayso").Click += lambda sender, event: form.Close()
+
+        tray = NotifyIcon()
+        tray.Icon = form.Icon
+        tray.Text = "Sayso"
+        tray.ContextMenuStrip = menu
+        tray.DoubleClick += lambda sender, event: self.activate()
+
+        def remove_tray(sender, event):
+            tray.Dispose()
+            menu.Dispose()
+
+        form.FormClosed += remove_tray
+        tray.Visible = True
 
     def activate(self):
         if self._window.events.shown.is_set():
@@ -197,6 +263,7 @@ def run_desktop(server):
         )
 
     window.events.before_show += neutral_window_edge
+    window.events.before_show += api.install_tray_icon
     window.events.closing += api._close_overlay
     window.events.maximized += lambda: api.set_maximized(True)
     window.events.restored += lambda: api.set_maximized(False)

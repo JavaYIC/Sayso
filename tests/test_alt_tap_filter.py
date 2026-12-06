@@ -40,6 +40,12 @@ class ShortcutFocusTests(unittest.TestCase):
         self.assertEqual(self.press("AltRight", False, now=.6), (True, "reply-modes-release"))
         self.replay.assert_not_called()
 
+    def test_release_before_delayed_hold_callback_toggles_dictation(self):
+        self.assertEqual(self.press("AltRight", True), (True, None))
+        self.assertEqual(self.press("AltRight", False, now=.46), (True, "dictate"))
+        self.assertIsNone(self.matcher.held_mode(.5))
+        self.replay.assert_not_called()
+
     def test_unbound_alt_chord_replays_ordered_downs_and_forwards_ups(self):
         self.press("AltRight", True)
         self.assertEqual(self.press("Tab", True), (True, None))

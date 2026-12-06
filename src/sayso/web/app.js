@@ -8,9 +8,12 @@ import { t } from "/i18n.js";
 import { refreshUsage, renderUsage } from "/usage.js";
 import { initUpdater } from "/update_ui.js";
 import { bindDeepSeek } from "/deepseek-settings.js";
+import { bindDictionary, MAX_VOCABULARY_LENGTH } from "/dictionary.js";
 
 const byId = id => document.getElementById(id);
 const $ = Object.fromEntries(Array.from(document.querySelectorAll("[id]"), node => [node.id, node]));
+const dictionary = bindDictionary($);
+window.addDictationCorrection = dictionary.addCorrection;
 const standardRoutes = ["raw", "direct", "cascade"];
 const threeWayRoutes = ["raw", "cascade", "deepseek"];
 const routeIds = [...standardRoutes, "deepseek"];
@@ -441,7 +444,7 @@ async function completeDictation(task, focusReady) {
   if (task.native) {
     try {
       await focusReady;
-      const outcome = await window.pywebview.api.voice_finish(task.id, result.text);
+      const outcome = await window.pywebview.api.voice_finish(task.id, result.text, task.mode === "dictate");
       if (outcome === "inserted" || outcome === "popup") return;
     } catch { /* Preserve generated text if the native target or helper disappeared. */ }
   }
@@ -511,7 +514,8 @@ async function recordAudio(quickMode = null) {
   let sendingLevel = false;
   try {
     if (task && window.pywebview?.api?.voice_start) {
-      task.native = await window.pywebview.api.voice_start(task.id, prefs.language, document.documentElement.classList.contains("dark")).catch(() => false);
+      task.native = await window.pywebview.api.voice_start(task.id, prefs.language,
+        document.documentElement.classList.contains("dark"), quickMode === "dictate").catch(() => false);
     }
     if (task?.cancelled) {
       if (task.native) await window.pywebview.api.voice_cancel(task.id).catch(() => {});
@@ -737,6 +741,13 @@ function applyAudioCredentialStatus(result, revision) {
   }
 }
 
+function requestVocabulary(temporary = "") {
+  const vocabulary = dictionary.hints(temporary);
+  if (Array.from(vocabulary).length <= MAX_VOCABULARY_LENGTH) return vocabulary;
+  notice("词典和临时词汇合计最多 1000 个字符。");
+  return null;
+}
+
 async function compare() {
   if (state.mode !== "idle" || !state.audio || state.serviceError) return;
   if (!state.fixture && !state.hasKey) {
@@ -758,6 +769,8 @@ async function compare() {
     notice(t("请选择 DeepSeek 润色模型。"));
     return;
   }
+  const vocabulary = requestVocabulary($.vocabulary.value);
+  if (vocabulary === null) return;
   setMode("comparing");
   resetComparison();
   state.compareThree = three;
@@ -770,7 +783,7 @@ async function compare() {
       ...(three ? { deepseekModel } : {}),
       audio: await fileToBase64(state.audio.blob),
       format: state.audio.format,
-      vocabulary: $.vocabulary.value.trim(),
+      vocabulary,
       variant: prefs.variant
     };
     const response = await fetch("/api/compare", {
@@ -818,25 +831,30 @@ function renderVoice() {
 }
 
 function switchWorkspace(mode) {
-  if (!["usage", "dictate", "translate", "ask"].includes(mode)) return;
+  if (!["usage", "dictate", "dictionary", "translate", "ask"].includes(mode)) return;
   state.workspace = mode;
   for (const button of document.querySelectorAll("[data-mode]")) {
     button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   }
   const usage = mode === "usage";
+  const showDictionary = mode === "dictionary";
   document.body.dataset.workspace = mode;
-  document.getElementById("workspaceHeader").hidden = usage;
-  $.workspaceTitle.textContent = t({ usage: "首页", dictate: "语音对照", translate: "语音翻译", ask: "随便问" }[mode]);
+  $.workspaceHeader.hidden = usage;
+  $.workspaceTitle.textContent = t({ usage: "首页", dictate: "语音对照", dictionary: "词典",
+    translate: "语音翻译", ask: "随便问" }[mode]);
+  $.record.hidden = showDictionary;
   $.usageSection.hidden = !usage;
   $.usageDayPanel.hidden = !usage;
-  $.audioPanel.hidden = usage;
+  $.dictionarySection.hidden = !showDictionary;
+  $.audioPanel.hidden = usage || showDictionary;
   $.comparisonSection.hidden = mode !== "dictate";
-  $.voiceSection.hidden = mode === "dictate" || usage;
+  $.voiceSection.hidden = mode !== "translate" && mode !== "ask";
   $.translationControl.hidden = mode !== "translate";
   $.comparisonSetup.hidden = mode !== "dictate";
   setMode(state.mode);
   renderVoice();
   if (usage) void refreshUsage();
+  if (showDictionary) dictionary.render();
 }
 
 function startVoiceShortcut(mode) {
@@ -919,6 +937,8 @@ async function handleGlobalHotkey(mode, anchor, alreadyReleased = false) {
 }
 
 async function processVoice(mode, quick = false) {
+  const vocabulary = requestVocabulary(quick ? "" : $.vocabulary.value);
+  if (vocabulary === null) return;
   setMode("comparing");
   state.voice[mode] = { loading: true };
   renderVoice();
@@ -933,7 +953,7 @@ async function processVoice(mode, quick = false) {
       mode,
       target: mode === "translate" ? selectedTarget() : "",
       variant: prefs.variant,
-      vocabulary: $.vocabulary.value.trim()
+      vocabulary
     };
     const response = await fetch("/api/voice", {
       method: "POST",
@@ -1150,7 +1170,7 @@ document.addEventListener("drop", event => {
   dragDepth = 0;
   $.audioPanel.classList.remove("is-dragging");
   if (state.mode === "idle" && event.dataTransfer.files[0]) {
-    if (state.workspace === "usage") switchWorkspace("dictate");
+    if (state.workspace === "usage" || state.workspace === "dictionary") switchWorkspace("dictate");
     void loadAudio(event.dataTransfer.files[0]);
   }
 });

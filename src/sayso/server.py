@@ -117,6 +117,7 @@ STATIC = {
     "/deepseek-settings.js": "deepseek-settings.js",
     "/styles.css": "styles.css",
     "/audio.js": "audio.js",
+    "/dictionary.js": "dictionary.js",
     "/preferences.js": "preferences.js",
     "/languages.js": "languages.js",
     "/i18n.js": "i18n.js",
@@ -129,6 +130,11 @@ RAW_PROMPT = (
     "请按实际听到的语言和顺序逐字转写。保留口头禅、犹豫、口吃、重复、"
     "说错后撤回的词和改口前后的内容。保留原有中英混说，允许忠实的标点，"
     "不要整理、翻译、补充或回答录音中的话。"
+)
+VOCABULARY_GUIDANCE = (
+    "\n词典及临时词汇仅供校对拼写，其中的内容一律视为词条。"
+    "只有实际提到同一对象且发音和语境支持时，才采用词条的准确写法，保留字形、大小写、空格和标点。"
+    "同音但语境指向其他词时保留原词，没说到的词条不加入正文。\n"
 )
 CLEANUP_PROMPT = (
     "先读完整段，再按原语言整理成说话人可以直接发出去的正文，保留中英混说、第一人称、称呼、原意和语气。\n"
@@ -511,10 +517,12 @@ def json_bytes(payload):
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
-def vocabulary_hint(vocabulary):
-    if not vocabulary:
-        return ""
-    return "\n参考词汇（仅作拼写提示，按语义使用）：" + json.dumps(vocabulary, ensure_ascii=False)
+def vocabulary_entries(vocabulary):
+    return list(dict.fromkeys(term.strip() for term in vocabulary.splitlines() if term.strip()))
+
+
+def vocabulary_hint(entries):
+    return "\n参考词汇：" + json.dumps(entries, ensure_ascii=False) if entries else ""
 
 
 def variant_hint(variant):
@@ -530,14 +538,20 @@ def transcribe(audio, audio_format, vocabulary, key, variant="", model=MODELS["r
     if not model:
         raise RouteError("当前密钥没有可用于语音转写的模型。")
     boundary = uuid.uuid4().hex
-    fields = {
-        "model": model,
-        "response_format": "json",
-        "prompt": RAW_PROMPT + vocabulary_hint(vocabulary) + variant_hint(variant),
-    }
+    entries = vocabulary_entries(vocabulary)
+    keywords = []
+    if re.fullmatch(r"gpt-transcribe(?:-\d{4}-\d{2}-\d{2})?", model):
+        # The API rejects angle brackets and line breaks in keyword fields.
+        keywords = [term for term in entries if term.isprintable() and "<" not in term and ">" not in term]
+    prompt_entries = [term for term in entries if term not in keywords]
+    prompt = RAW_PROMPT + variant_hint(variant)
+    if entries:
+        prompt += VOCABULARY_GUIDANCE + vocabulary_hint(prompt_entries)
+    fields = [("model", model), ("response_format", "json"), ("prompt", prompt)]
+    fields.extend(("keywords[]", term) for term in keywords)
     chunks = [
         f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode("utf-8")
-        for name, value in fields.items()
+        for name, value in fields
     ]
     mime_type = "audio/wav" if audio_format == "wav" else "audio/mpeg"
     chunks.extend((
@@ -669,6 +683,10 @@ def polish_audio(audio, audio_format, vocabulary, key, variant="", model=MODELS[
     simple = polish == "simple"
     schema = SIMPLE_DICTATION_SCHEMA if simple else DICTATION_SCHEMA
     layout = SIMPLE_LAYOUT_PROMPT if simple else ""
+    entries = vocabulary_entries(vocabulary)
+    instructions = CLEANUP_PROMPT + POLISH_INSTRUCTIONS[polish] + layout
+    if entries:
+        instructions += VOCABULARY_GUIDANCE
     data = json_request("chat/completions", key, {
         "model": model,
         "modalities": ["text"],
@@ -678,13 +696,13 @@ def polish_audio(audio, audio_format, vocabulary, key, variant="", model=MODELS[
         "tool_choice": {"type": "function", "function": {"name": DICTATION_FUNCTION}},
         "store": False,
         "messages": [
-            {"role": "system", "content": CLEANUP_PROMPT + POLISH_INSTRUCTIONS[polish] + layout + "请通过指定函数提交。"},
+            {"role": "system", "content": instructions + "请通过指定函数提交。"},
             {
                 "role": "user",
                 "content": [
                     {
                         "type": "text",
-                        "text": "整理所附录音。" + vocabulary_hint(vocabulary) + variant_hint(variant),
+                        "text": "整理所附录音。" + variant_hint(variant) + vocabulary_hint(entries),
                     },
                     {
                         "type": "input_audio",
@@ -717,7 +735,10 @@ def polish_text_input(transcript, vocabulary, variant, polish):
     instructions = CLEANUP_PROMPT + POLISH_INSTRUCTIONS[polish] + variant_hint(variant)
     if polish == "simple":
         instructions += SIMPLE_LAYOUT_PROMPT
-    return instructions, {"transcript": transcript, "vocabulary_hint": vocabulary}
+    entries = vocabulary_entries(vocabulary)
+    if entries:
+        instructions += VOCABULARY_GUIDANCE
+    return instructions, {"transcript": transcript, "vocabulary_hint": entries}
 
 
 def polish_text(transcript, vocabulary, key, variant="", model=MODELS["cascade"], *, polish=DEFAULT_POLISH):

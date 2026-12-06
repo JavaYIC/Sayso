@@ -3,7 +3,7 @@ from pathlib import Path
 
 
 class VoiceOverlay:
-    def __init__(self, form, on_stop, on_cancel):
+    def __init__(self, form, on_stop, on_cancel, on_correction, on_correction_trace=None):
         import clr
 
         clr.AddReference(str(Path(__file__).resolve().parent / "native" / "VoiceOverlay.dll"))
@@ -12,10 +12,12 @@ class VoiceOverlay:
 
         self._stop = Action[String](on_stop)
         self._cancel = Action[String](on_cancel)
-        self._controller = DictationOverlay(form, self._stop, self._cancel)
+        self._correction = Action[String](on_correction)
+        self._correction_trace = Action[String](on_correction_trace) if on_correction_trace else None
+        self._controller = DictationOverlay(form, self._stop, self._cancel, self._correction, self._correction_trace)
 
-    def start(self, token, language="zh-CN", dark=False):
-        self._controller.Start(token, language == "en", dark)
+    def start(self, token, language="zh-CN", dark=False, pause_music=False):
+        self._controller.Start(token, language == "en", dark, pause_music)
 
     def recording(self, token):
         self._controller.Recording(token)
@@ -26,8 +28,8 @@ class VoiceOverlay:
     def generating(self, token):
         self._controller.Generating(token)
 
-    def finish(self, token, text):
-        return self._controller.Finish(token, text)
+    def finish(self, token, text, learn=False):
+        return self._controller.Finish(token, text, learn)
 
     def no_speech(self, token):
         return self._controller.NoSpeech(token)

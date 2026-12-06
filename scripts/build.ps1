@@ -70,23 +70,28 @@ $nativeReferences = @(
     "/r:$wpf/UIAutomationTypes.dll"
     "/r:$wpf/UIAutomationClient.dll"
 )
+$winrtReferences = @(
+    "/r:$WindowsSdkMetadata"
+    "/r:$framework/System.Runtime.WindowsRuntime.dll"
+    "/r:$assemblies/System.Runtime/v4.0_4.0.0.0__b03f5f7f11d50a3a/System.Runtime.dll"
+    "/r:$assemblies/System.Runtime.InteropServices.WindowsRuntime/v4.0_4.0.0.0__b03f5f7f11d50a3a/System.Runtime.InteropServices.WindowsRuntime.dll"
+)
 $contextSources = @('ChatContext.cs', 'FocusedInput.cs', 'ResultAction.cs') |
     ForEach-Object { Join-Path $nativeSource $_ }
 & $compiler /nologo /target:exe /optimize+ "/out:$nativeOutput/ChatContext.exe" @nativeReferences `
-    "/r:$WindowsSdkMetadata" "/r:$framework/System.Runtime.WindowsRuntime.dll" `
-    "/r:$assemblies/System.Runtime/v4.0_4.0.0.0__b03f5f7f11d50a3a/System.Runtime.dll" `
-    "/r:$assemblies/System.Runtime.InteropServices.WindowsRuntime/v4.0_4.0.0.0__b03f5f7f11d50a3a/System.Runtime.InteropServices.WindowsRuntime.dll" `
-    @contextSources
+    @winrtReferences @contextSources
 if ($LASTEXITCODE -ne 0) {
     throw 'Building the Windows context helper failed.'
 }
 
 $overlaySources = @(
     'FocusedInput.cs', 'ResultAction.cs', 'VoiceOverlay.cs', 'ReplyModePicker.cs',
-    'ReplyModeConfirmation.cs', 'SelectedText.cs', 'SelectionTranslation.cs'
+    'ReplyModeConfirmation.cs', 'SelectedText.cs', 'SelectionTranslation.cs', 'DictationMediaPause.cs',
+    'DictationCorrection.cs', 'DictationCorrectionWatch.cs'
 ) | ForEach-Object { Join-Path $nativeSource $_ }
 $brandImage = Join-Path $source 'web/icons/brand.png'
 & $compiler /nologo /target:library /optimize+ /warnaserror+ "/out:$nativeOutput/VoiceOverlay.dll" @nativeReferences `
+    @winrtReferences `
     "/r:$assemblies/System.Speech/v4.0_4.0.0.0__31bf3856ad364e35/System.Speech.dll" `
     "/resource:$brandImage,brand.png" @overlaySources
 if ($LASTEXITCODE -ne 0) {

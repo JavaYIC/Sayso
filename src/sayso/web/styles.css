@@ -96,6 +96,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 [data-icon="waveform"] { --glyph: url("/icons/waveform.svg"); }
 [data-icon="heatmap"] { --glyph: url("/icons/heatmap.svg"); }
 [data-icon="update"] { --glyph: url("/icons/update.svg"); }
+[data-icon="book"] { --glyph: url("/icons/book.svg"); }
 [data-icon="microphone"] { --glyph: url("/icons/microphone.svg"); }
 [data-icon="folder-open"] { --glyph: url("/icons/folder-open.svg"); }
 [data-icon="play"] { --glyph: url("/icons/play.svg"); }
@@ -215,6 +216,36 @@ body[data-workspace="usage"] { --cards-top: calc(var(--heading-top) + 96px); }
   padding: clamp(18px, 2.1vw, 30px); background: var(--surface);
   border-radius: var(--radius-2); box-shadow: var(--raised); min-width: 0;
 }
+.dictionary-sheet {
+  min-width: 0; padding: var(--space-4); background: var(--surface);
+  border-radius: var(--radius-2); box-shadow: var(--raised);
+}
+.dictionary-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); }
+.dictionary-input input { min-width: 0; }
+.dictionary-feedback { margin-top: var(--space-2); color: var(--danger); font-size: var(--font-xs); }
+.dictionary-feedback:empty { display: none; }
+.dictionary-filter.segmented {
+  grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 334px; margin-top: var(--space-3);
+}
+.dictionary-filter.segmented label > span { white-space: normal; text-align: center; }
+.dictionary-learned {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2);
+  margin-top: var(--space-3); padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-1); background: var(--surface-muted); font-size: var(--font-xs);
+}
+.dictionary-learned p { color: var(--muted); overflow-wrap: anywhere; }
+.dictionary-learned strong { color: var(--ink); font-weight: 550; }
+.dictionary-learned .button { min-height: 30px; }
+.dictionary-empty { padding: var(--space-5) 0 var(--space-2); color: var(--muted); text-align: center; }
+.dictionary-list { margin: var(--space-3) 0 0; padding: 0; list-style: none; }
+.dictionary-list li {
+  display: flex; align-items: center; gap: var(--space-2);
+  min-height: 42px; padding: var(--space-1) 0;
+  border-top: var(--edge) solid var(--divider);
+}
+.dictionary-list [data-dictionary-term] { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.dictionary-source { color: var(--muted); font-size: var(--font-xs); text-align: end; }
+.dictionary-list .button { flex: none; }
 .usage-sheet-head, .usage-legend, .usage-note, .usage-breakdown div { display: flex; align-items: center; }
 .usage-sheet-head, .usage-breakdown div { justify-content: space-between; gap: 10px; }
 .usage-sheet h2, #usageDayTitle { font-size: var(--font-md); font-weight: 620; line-height: 1.55; }
@@ -752,6 +783,7 @@ select option { color: var(--ink); background: var(--surface-muted); }
   body { --main-inset: 18px; --heading-top: 40px; grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
     grid-template-areas: "nav title" "nav inspector" "nav canvas" "nav version"; grid-template-rows: auto auto 1fr auto; }
   body[data-workspace="usage"] { grid-template-areas: "nav canvas" "nav inspector" "nav version"; grid-template-rows: auto 1fr auto; }
+  body[data-workspace="dictionary"] { grid-template-areas: "nav title" "nav canvas" "nav inspector" "nav version"; }
   body[data-workspace="usage"] #usageSection { padding-top: var(--heading-top); }
   .workspace { display: contents; }
   .workspace::before { content: none; }
