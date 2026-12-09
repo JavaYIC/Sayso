@@ -320,14 +320,30 @@ def close_window(target):
         post(hwnd, 0x10, 0, 0)  # normal WM_CLOSE; never terminate the user's existing application
 
 
+def mutex_name(target, purpose):
+    path_hash = hashlib.sha256(str(target).casefold().encode()).hexdigest()[:24]
+    return "Local\\Shenggao-" + purpose + "-" + path_hash
+
+
+def is_applying(target):
+    kernel = ct.WinDLL("kernel32")
+    kernel.OpenMutexW.argtypes = [w.DWORD, w.BOOL, w.LPCWSTR]
+    kernel.OpenMutexW.restype = w.HANDLE
+    kernel.CloseHandle.argtypes = [w.HANDLE]
+    handle = kernel.OpenMutexW(0x100000, False, mutex_name(target, "apply"))  # SYNCHRONIZE
+    if not handle:
+        return False
+    kernel.CloseHandle(handle)
+    return True
+
+
 @contextmanager
 def mutex(target, purpose):
     kernel = ct.WinDLL("kernel32", use_last_error=True)
     kernel.CreateMutexW.argtypes = [ct.c_void_p, w.BOOL, w.LPCWSTR]
     kernel.CreateMutexW.restype = w.HANDLE
     kernel.CloseHandle.argtypes = [w.HANDLE]
-    name = "Local\\Shenggao-" + purpose + "-" + hashlib.sha256(str(target).casefold().encode()).hexdigest()[:24]
-    handle = kernel.CreateMutexW(None, False, name)
+    handle = kernel.CreateMutexW(None, False, mutex_name(target, purpose))
     if not handle:
         raise OSError("不能创建更新锁。")
     exists = ct.get_last_error() == 183

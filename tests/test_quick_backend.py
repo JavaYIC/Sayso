@@ -57,11 +57,16 @@ def check():
     replies.append(completion(json.dumps(formatted)))
     expected.append(expected[-1])
     replies.append(completion(json.dumps({**formatted, "body": expected[-1].replace("\n\n", "\n")})))
+    expected.append('打开 GitHub 后，检查后台设置。\n\n1. 保留「著作」和 {API}。\n2. 東京で会議をします。')
+    replies.append(completion(json.dumps({
+        "body": '打開 GitHub 後，檢查後臺設置。\n\n1. 保留「著作」和 {API}。\n2. 東京で会議をします。',
+        "literal_format": False,
+    })))
     replies[0]["finish_reason"] = "stop"  # Audio model also uses stop with a valid tool call.
     malformed = [{"finish_reason":"stop","message":{"content": value}} for value, _ in cases]
     for args in ('{"other":"正文"}', '{"body":1,"literal_format":false}', '{"body":"甲","body":"乙","literal_format":false}', 'bad'):
         malformed.append(completion(args))
-    for leaked in ('{"new_field":"正文"}','{"正文"}','"正文"', '```json\\n{}\\n```', '[无语音]'):
+    for leaked in ('{"new_field":"正文"}','{"正文"}','"正文"', '```json\\n{}\\n```', '[无语音]', '[無語音]'):
         malformed.append(completion(json.dumps({"body": leaked, "literal_format":False})))
     malformed.append(completion(json.dumps({**formatted, "body": "重复正文"})))
     malformed.append(completion(json.dumps({**formatted, "blocks": [{"paragraph": "正文", "items": [None]}]})))
@@ -71,6 +76,7 @@ def check():
         assert endpoint == "chat/completions"
         payload = json.loads(data)
         assert payload["tool_choice"]["function"]["name"] == "submit_dictation"
+        assert server.SIMPLIFIED_CHINESE_PROMPT in payload["messages"][0]["content"]
         assert "blocks" in payload["tools"][0]["function"]["parameters"]["required"]
         assert payload["messages"][1]["content"][1]["input_audio"]["data"] == sample
         return {"choices": [next(outputs)]}

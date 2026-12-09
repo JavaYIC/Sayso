@@ -4,6 +4,8 @@ from pathlib import Path
 import subprocess
 import threading
 
+from chinese_text import simplified_chinese
+
 
 class ContextReply:
     def __init__(self, server):
@@ -48,6 +50,7 @@ class ContextReply:
                             {"message": selected}, key, 400, model=model)
                     if not reply.strip():
                         raise ValueError("没有生成回复，请重试。")
+                    reply = simplified_chinese(reply)
                     prefix = b"+"
                 except (RouteError, RequestError, ValueError) as error:
                     prefix, reply = b"-", str(error)

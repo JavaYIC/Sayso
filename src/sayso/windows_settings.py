@@ -19,9 +19,13 @@ if os.name == "nt":
 MODES = ("dictate", "translate", "ask", "context", "selection-translate")
 DICTATION_HOLD_SECONDS = 0.45
 MUTE_LIMIT_SECONDS = 5 * 60 + 5
-MODIFIERS = frozenset(
-    prefix + side for prefix in ("Control", "Shift", "Alt", "Meta") for side in ("Left", "Right")
-)
+MODIFIER_VKS = {
+    "ShiftLeft": 0xa0, "ShiftRight": 0xa1,
+    "ControlLeft": 0xa2, "ControlRight": 0xa3,
+    "AltLeft": 0xa4, "AltRight": 0xa5,
+    "MetaLeft": 0x5b, "MetaRight": 0x5c,
+}
+MODIFIERS = frozenset(MODIFIER_VKS)
 FUNCTION_KEYS = {0x70 + i: f"F{i + 1}" for i in range(24)}
 SCAN_CODES = {
     **dict(enumerate(("Escape", *[f"Digit{i}" for i in (1, 2, 3, 4, 5, 6, 7, 8, 9, 0)],
@@ -97,6 +101,17 @@ class ShortcutMatcher:
         self.pending = None
         self.hold_deadline = None
         return "reply-modes"
+
+    def discard_released_modifiers(self, current_key, is_released):
+        released = {code for code in self.pressed & MODIFIERS if code != current_key and is_released(code)}
+        self.pressed.difference_update(released)
+        if self.pending and self.pending & released:
+            self.pending = None
+            self.hold_deadline = None
+        if self.held_chord and self.held_chord & released:
+            self.held_chord = None
+            return True
+        return False
 
     def transition(self, code, pressed, now=None):
         if now is None:
@@ -267,6 +282,12 @@ class KeyboardListener:
                 # Sayso's own window needs these events for editing shortcuts.
                 return pid.value != os.getpid()
 
+            def modifier_released(code):
+                # Windows never saw the downs of keys still owned by the Alt
+                # filter. Their async state cannot tell us whether they are held.
+                return (code not in alt_shortcuts.deferred and code not in alt_shortcuts.swallow_release
+                        and user32.GetAsyncKeyState(MODIFIER_VKS[code]) >= 0)
+
             def emit(mode, now):
                 anchor = None
                 if mode in ("context", "reply-modes", "reply-modes-release", "translate"):
@@ -291,6 +312,8 @@ class KeyboardListener:
                         previous_deadline = matcher.hold_deadline
                         pressed = message in (0x100, 0x104)
                         new_press = pressed and code not in matcher.pressed
+                        if new_press and matcher.discard_released_modifiers(code, modifier_released):
+                            emit("reply-modes-cancel", now)
                         mode = matcher.transition(code, pressed, now)
                         if matcher.hold_deadline != previous_deadline:
                             if timer:

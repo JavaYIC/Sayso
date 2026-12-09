@@ -17,12 +17,13 @@ from test_quick_backend import recording
 
 SOURCE = 'First line.\n\nKeep "{quoted}" and the second line.'
 TRANSLATION = '第一行。\n\n保留 "{引号}" 以及第二行。'
+TRADITIONAL = '第一行。\n\n保留 "{引號}" 以及第二行。'
 OPENAI_KEY = "test-only-openai-selection"
 DEEPSEEK_KEY = "test-only-deepseek-selection"
 
 
 def check():
-    reply = json.dumps({"text": TRANSLATION, "source_language": "en"}, ensure_ascii=False)
+    reply = json.dumps({"text": TRADITIONAL, "source_language": "en"}, ensure_ascii=False)
     fenced_reply = "```json\n" + reply + "\n```"
 
     with tempfile.TemporaryDirectory() as profile, patch.dict(os.environ, {
@@ -69,7 +70,7 @@ def check():
                 {"finish_reason": "stop", "message": {"content": reply}}
             ]}) as request:
                 actual = service.translate_selection(SOURCE)
-                assert actual == {**deepseek, "source": SOURCE, "sourceLanguage": "en", "text": TRANSLATION}
+                assert actual == {**deepseek, "source": SOURCE, "sourceLanguage": "en", "text": TRADITIONAL}
                 endpoint, key, body = request.call_args.args
                 assert key == DEEPSEEK_KEY and endpoint == "chat/completions"
                 payload = json.loads(body)
@@ -101,7 +102,7 @@ def check():
                        "polish": "formal", "vocabulary": "术语"}
             with (
                 patch.object(server, "transcribe", return_value=SOURCE) as transcribe,
-                patch.object(server, "polish_deepseek", return_value=TRANSLATION) as polish,
+                patch.object(server, "polish_deepseek", return_value=TRADITIONAL) as polish,
             ):
                 result = api("/api/voice", request)
                 assert result["text"] == TRANSLATION and result["model"] == dictation["model"]

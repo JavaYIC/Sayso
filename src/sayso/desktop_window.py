@@ -192,15 +192,35 @@ class WindowControls:
             else:
                 self._window.maximize()
         elif action == "close":
-            self._window.destroy()
+            self._window.hide()
 
     def install_tray_icon(self):
-        from System.Windows.Forms import ContextMenuStrip, NotifyIcon
+        from app_update import is_applying
+        from System.Windows.Forms import CloseReason, ContextMenuStrip, NotifyIcon
 
         form = self._window.native
+        target = Path(sys.executable).resolve()
+        exiting = False
+
+        def exit_app(sender, event):
+            nonlocal exiting
+            exiting = True
+            try:
+                form.Close()
+            finally:
+                exiting = False
+
+        def close_or_hide(sender, event):
+            # The updater holds its install lock while asking this window to close.
+            if event.CloseReason == CloseReason.UserClosing and not exiting and not is_applying(target):
+                event.Cancel = True
+                form.Hide()
+            if not event.Cancel:
+                self._close_overlay()
+
         menu = ContextMenuStrip()
         menu.Items.Add("打开 Sayso").Click += lambda sender, event: self.activate()
-        menu.Items.Add("退出 Sayso").Click += lambda sender, event: form.Close()
+        menu.Items.Add("退出 Sayso").Click += exit_app
 
         tray = NotifyIcon()
         tray.Icon = form.Icon
@@ -212,6 +232,7 @@ class WindowControls:
             tray.Dispose()
             menu.Dispose()
 
+        form.FormClosing += close_or_hide
         form.FormClosed += remove_tray
         tray.Visible = True
 
@@ -240,7 +261,7 @@ def run_desktop(server):
     folder = Path(os.environ["LOCALAPPDATA"]) / "Shenggao" / ("Preview" if server.fixture else "Workspace")
     folder.mkdir(parents=True, exist_ok=True)
     api = WindowControls(server)
-    # Global dictation must still sample the microphone and receive shortcuts when minimized.
+    # Global dictation still needs the WebView while the window is minimized or hidden.
     current = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
     os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
         current + " --disable-background-timer-throttling --disable-renderer-backgrounding"
@@ -264,7 +285,6 @@ def run_desktop(server):
 
     window.events.before_show += neutral_window_edge
     window.events.before_show += api.install_tray_icon
-    window.events.closing += api._close_overlay
     window.events.maximized += lambda: api.set_maximized(True)
     window.events.restored += lambda: api.set_maximized(False)
     window.events.minimized += api.set_minimized

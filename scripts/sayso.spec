@@ -2,7 +2,7 @@ from importlib.metadata import distribution
 from pathlib import Path
 import sys
 
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, collect_delvewheel_libs_directory
 
 
 project = Path(SPECPATH).parent
@@ -35,10 +35,12 @@ assets.extend(
 )
 for package in ("webview", "pythonnet", "clr_loader"):
     assets.extend(collect_data_files(package))
+assets.extend(collect_data_files("opencc", includes=["clib/share/opencc/*.ocd2", "clib/share/opencc/t2s.json"]))
+assets, libraries = collect_delvewheel_libs_directory("opencc", datas=assets)
 
 for package in (
     "PyInstaller", "pywebview", "pythonnet", "clr-loader", "cffi",
-    "bottle", "typing-extensions", "pycparser", "setuptools", "packaging",
+    "bottle", "typing-extensions", "pycparser", "setuptools", "packaging", "OpenCC",
 ):
     metadata = distribution(package)
     assets.extend(
@@ -52,6 +54,7 @@ analysis = Analysis(
     [str(source / "server.py")],
     pathex=[str(source)],
     datas=assets,
+    binaries=libraries,
     hiddenimports=["webview.platforms.winforms", "webview.platforms.edgechromium"],
     excludes=[
         "PyQt5", "PyQt6", "PySide2", "PySide6", "tkinter",

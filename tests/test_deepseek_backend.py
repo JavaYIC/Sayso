@@ -44,12 +44,12 @@ def run_test():
                 response = {"object": "list", "data": [{"id": "deepseek-flash"}]}
             elif url == "https://api.openai.com/v1/audio/transcriptions":
                 assert b"audio/wav" in request.data
-                response = {"text": TRANSCRIPT}
+                response = {"text": "嗯，週四……不對，還是週五。"}
             elif url == "https://api.openai.com/v1/responses":
                 tasks["gpt"] = json.loads(request.data)
                 both_polishers.wait(timeout=3)
                 response = {"output": [{"type": "message", "content": [
-                    {"type": "output_text", "text": envelope(GPT_BODY)}
+                    {"type": "output_text", "text": envelope("還是週五。")}
                 ]}]}
             elif url == "https://api.deepseek.com/chat/completions":
                 tasks["deepseek"] = json.loads(request.data)
@@ -57,7 +57,7 @@ def run_test():
                 if deepseek_error:
                     raise HTTPError(url, 401, "Unauthorized", {}, io.BytesIO(b'{"error":{}}'))
                 response = {"choices": [{"finish_reason": "stop", "message": {
-                    "content": envelope(DEEPSEEK_BODY)
+                    "content": envelope("改到週五。")
                 }}]}
             else:
                 raise AssertionError(f"Unexpected upstream {url}")

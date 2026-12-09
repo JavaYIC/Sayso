@@ -4,6 +4,8 @@ from contextlib import closing
 import sqlite3
 from threading import Lock
 
+from chinese_text import SIMPLIFIED_CHINESE_PROMPT
+
 
 DEFAULT_PROMPTS = {
     "normal": "把对方当作普通网友，平等、友善地回应。先接住对方刚说的重点，再自然表达看法。可以礼貌地不同意，避免攻击、阴阳怪气和刻意说教。",
@@ -45,7 +47,7 @@ class ReplyModes:
 
     def instruction(self):
         settings = self.snapshot()
-        return BASE_PROMPT + "\n\n回复风格：\n" + settings["prompts"][settings["mode"]]
+        return BASE_PROMPT + "\n\n回复风格：\n" + settings["prompts"][settings["mode"]] + "\n" + SIMPLIFIED_CHINESE_PROMPT
 
     @staticmethod
     def _validate_mode(mode):

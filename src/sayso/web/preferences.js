@@ -52,13 +52,12 @@ const keyNames = {
 const variantChoices = [
   { id: "", zh: "自动", en: "Automatic" },
   { id: "简体中文（中国大陆）", zh: "简体中文（中国大陆）", en: "Simplified Chinese (Mainland China)" },
-  { id: "繁體中文（台灣）", zh: "繁體中文（台灣）", en: "Traditional Chinese (Taiwan)" },
-  { id: "繁體中文（香港）", zh: "繁體中文（香港）", en: "Traditional Chinese (Hong Kong)" },
   { id: "English (United States)", zh: "英语（美国）", en: "English (United States)" },
   { id: "English (United Kingdom)", zh: "英语（英国）", en: "English (United Kingdom)" },
   { id: "Portuguese (Brazil)", zh: "葡萄牙语（巴西）", en: "Portuguese (Brazil)" },
   { id: "Portuguese (Portugal)", zh: "葡萄牙语（葡萄牙）", en: "Portuguese (Portugal)" }
 ];
+if (!variantChoices.some(item => item.id === prefs.variant)) prefs.variant = defaults.variant;
 
 function loadPreferences() {
   try {
