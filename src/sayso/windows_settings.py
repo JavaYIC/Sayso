@@ -1,15 +1,15 @@
 """Windows shortcut, startup, and recording audio settings."""
 
-from collections import deque
-from contextlib import ExitStack, contextmanager
 import ctypes as ct
-from ctypes import wintypes as win
 import os
-from pathlib import Path
 import subprocess
 import sys
 import threading
 import time
+from collections import deque
+from contextlib import ExitStack, contextmanager
+from ctypes import wintypes as win
+from pathlib import Path
 from uuid import UUID
 
 if os.name == "nt":
@@ -69,7 +69,7 @@ class ShortcutMatcher:
     def __init__(self, bindings, *, allow_hold=False):
         if not isinstance(bindings, dict) or set(bindings) - set(MODES):
             raise ValueError("快捷键设置无效。")
-        self.bindings = {}
+        self.bindings: dict[frozenset[str], str] = {}
         for mode in MODES:
             variants = bindings.get(mode, [])
             if not isinstance(variants, list) or len(variants) > 12:
@@ -510,8 +510,9 @@ class WindowsIntegration:
         ).resolve()
         self.browser_port = browser_port
         self._lock = threading.RLock()
-        self._events = deque(maxlen=12)
+        self._events: deque[tuple[float, str, list[int] | None]] = deque(maxlen=12)
         self._events_ready = threading.Condition()
+        self._shortcut_generation = 0
         self._keys = None
         self._muted_sessions = set()
         self._muted_at = None
@@ -536,18 +537,28 @@ class WindowsIntegration:
     def events(self):
         with self._events_ready:
             self._last_poll = time.monotonic()
-            self._events_ready.wait_for(lambda: self._events or self._closed, timeout=0.8)
+            generation = self._shortcut_generation
+            # notify() wakes immediately for a shortcut. Retain a heartbeat well
+            # below the audio watchdog's 12-second limit while idle.
+            self._events_ready.wait_for(
+                lambda: self._events or self._closed or generation != self._shortcut_generation, timeout=4.0
+            )
+            if generation != self._shortcut_generation or self._closed:
+                return {"events": []}
             now = time.monotonic()
             events = [{"mode": mode, "anchor": anchor} for received, mode, anchor in self._events
                       if now - received < 3]
             self._events.clear()
+            keys = self._keys
+            if keys is not None and keys.ready.is_set() and not keys.active:
+                return {"events": events, "needsRegistration": True}
             return {"events": events}
 
     def action(self, payload):
         if not self.available:
             raise OSError("此设置需要 Windows。")
         if not isinstance(payload, dict):
-            raise ValueError("设置格式无效。")
+            raise TypeError("设置格式无效。")
         with self._lock:
             if self._closed:
                 raise OSError("应用正在退出。")
@@ -566,6 +577,10 @@ class WindowsIntegration:
     def _set_shortcuts(self, bindings):
         matcher = ShortcutMatcher(bindings, allow_hold=self.frozen)
         with self._events_ready:
+            # A pending request from the old WebView must not consume the first
+            # shortcut after a reload or a settings change.
+            self._shortcut_generation += 1
+            self._events_ready.notify_all()
             self._events.clear()
             if self._keys and self._keys.matcher.held_chord:
                 self._publish_shortcut(time.monotonic(), "reply-modes-cancel", None)

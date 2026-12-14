@@ -1,11 +1,12 @@
 """Exercise selection translation settings, routing, and output without API calls."""
 
+import base64
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
 import threading
+from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -13,7 +14,6 @@ from urllib.request import Request, urlopen
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "sayso"))
 import server
 from test_quick_backend import recording
-
 
 SOURCE = 'First line.\n\nKeep "{quoted}" and the second line.'
 TRANSLATION = '第一行。\n\n保留 "{引号}" 以及第二行。'
@@ -94,9 +94,28 @@ def check():
             assert api(dictation_path) == {"provider": "openai", "model": spoken["direct"]}
             api("/api/models", {"role": "direct", "model": "gpt-audio-mini"})
             assert api(dictation_path)["model"] == "gpt-audio-mini"
+            webm = bytes.fromhex("1a45dfa3") + b"\x8f" + b"\x42\x82\x84webm" + bytes(24)
+            compact = {"mode": "dictate", "format": "webm", "audio": base64.b64encode(webm).decode()}
+            with patch.object(server, "openai_request") as direct:
+                assert api("/api/voice", compact, 415)["error"]
+                assert api("/api/compare", compact, 415)["error"]
+                direct.assert_not_called()
             dictation = api(dictation_path, {"provider": "deepseek", "model": "deepseek-flash"})
             assert dictation == {"provider": "deepseek", "model": "deepseek-flash"}
             assert settings({"provider": "openai"})["model"] == "gpt-4.1-mini"
+
+            with (
+                patch.object(server, "openai_request", return_value={"text": SOURCE}) as upload,
+                patch.object(server, "polish_deepseek", return_value=TRANSLATION),
+            ):
+                invalid = {**compact, "audio": recording()}
+                assert api("/api/voice", invalid, 400)["error"]
+                assert api("/api/voice", compact)["text"] == TRANSLATION
+                upload.assert_called_once()
+                endpoint, key, body, content_type = upload.call_args.args
+                assert endpoint == "audio/transcriptions" and key == OPENAI_KEY
+                assert content_type.startswith("multipart/form-data; boundary=")
+                assert b'filename="speech.webm"\r\nContent-Type: audio/webm\r\n\r\n' + webm in body
 
             request = {"mode": "dictate", "format": "wav", "audio": recording(), "variant": "简体中文",
                        "polish": "formal", "vocabulary": "术语"}

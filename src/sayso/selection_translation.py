@@ -1,19 +1,23 @@
 """Route a captured selection to the native translation popup."""
 
-from pathlib import Path
 import threading
+from pathlib import Path
 
 
 class SelectionTranslation:
+    _capture_errors: tuple[type[Exception], ...] = (OSError, ValueError, RuntimeError, OverflowError)
+
     def __init__(self, form, server):
         import clr
 
         clr.AddReference(str(Path(__file__).resolve().parent / "native" / "VoiceOverlay.dll"))
         from Shenggao.Native import SelectedText, SelectionTranslationOverlay
         from System import Action, Int64
+        from System import Exception as ClrException
         from System.Drawing import Rectangle
 
         self._capture = SelectedText.Capture
+        self._capture_errors = (*self._capture_errors, ClrException)
         self._empty = Rectangle.Empty
         self._server = server
         self._lock = threading.RLock()
@@ -66,7 +70,7 @@ class SelectionTranslation:
                 return "ignored"
         try:
             selected = self._capture(hwnd, x, y)
-        except Exception:
+        except self._capture_errors:
             selected = None
         english = language == "en"
         text = str(selected.Text or "") if selected is not None else ""
@@ -78,7 +82,7 @@ class SelectionTranslation:
                 self._active = None
                 return "voice" if selected is not None else "ignored"
 
-        if too_long or not text.strip():
+        if selected is None or too_long or not text.strip():
             if not self._display(token, self._overlay.Show, english, dark, "", "", self._empty, x, y):
                 return "ignored"
             if too_long:
@@ -89,11 +93,12 @@ class SelectionTranslation:
             self._display(token, self._overlay.Fail, message)
             return "selection"
 
-        target = self._server.selection_translation_settings()["target"]
+        settings = self._server.selection_translation_settings()
+        target = settings["target"]
         if not self._display(token, self._overlay.Show, english, dark, text, self._label(target, english),
                              selected.Bounds, x, y):
             return "ignored"
-        threading.Thread(target=self._translate, args=(token, text, english),
+        threading.Thread(target=self._translate, args=(token, text, english, settings),
                          name="Translate selected text", daemon=True).start()
         return "selection"
 
@@ -106,7 +111,7 @@ class SelectionTranslation:
         aliases = TRANSLATION_OPTIONS.get(target, ())
         return next((alias for alias in aliases if any("\u4e00" <= char <= "\u9fff" for char in alias)), target)
 
-    def _translate(self, token, text, english):
+    def _translate(self, token, text, english, settings):
         from server import RequestError, RouteError
 
         if not self._slots.acquire(blocking=False):
@@ -117,15 +122,15 @@ class SelectionTranslation:
             with self._lock:
                 if self._active != token:
                     return
-            result = self._server.translate_selection(text)
+            result = self._server.translate_selection(text, expected_settings=settings)
+            translated = result["text"], result["sourceLanguage"], self._label(result["target"], english)
         except (RouteError, RequestError) as error:
             self._display(token, self._overlay.Fail, str(error))
-        except Exception:
+        except (OSError, RuntimeError, ValueError, TypeError, LookupError):
             self._display(token, self._overlay.Fail,
                           "Could not translate the text. Try again." if english else "暂时无法翻译，请重试。")
         else:
-            self._display(token, self._overlay.Complete, result["text"],
-                          result["sourceLanguage"], self._label(result["target"], english))
+            self._display(token, self._overlay.Complete, *translated)
         finally:
             self._slots.release()
 

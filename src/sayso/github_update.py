@@ -2,10 +2,10 @@
 
 import base64
 import hashlib
-from http.client import HTTPException
 import json
 import re
 import time
+from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener

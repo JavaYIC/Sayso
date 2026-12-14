@@ -1,12 +1,12 @@
 """Protect a credential for the current Windows user before writing it to disk."""
 
 import ctypes
-from ctypes import wintypes
 import json
 import os
-from pathlib import Path
 import re
 import tempfile
+from ctypes import wintypes
+from pathlib import Path
 
 
 def valid_key(key):

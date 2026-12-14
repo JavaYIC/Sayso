@@ -3,11 +3,12 @@
 import ctypes
 import json
 import os
-from pathlib import Path
 import re
+import secrets
 import sys
 import threading
 import time
+from pathlib import Path
 
 import webview
 
@@ -17,7 +18,7 @@ class WindowControls:
         from context_reply import ContextReply
         self._context = ContextReply(server)
         self._server = server
-        self._window = None
+        self._window: webview.Window  # Assigned before webview.start dispatches any bridge calls.
         self._overlay = None
         self._selection = None
         self._selection_lock = threading.Lock()
@@ -26,7 +27,7 @@ class WindowControls:
         self._maximized = False
         self._minimized = False
         self._correction_trace_path = None
-        self._correction_trace_until = 0
+        self._correction_trace_until = 0.0
         self._correction_trace_lock = threading.Lock()
         if getattr(sys, "frozen", False) and not server.fixture:
             folder = Path(sys.executable).resolve().parent / ".updates"
@@ -38,8 +39,10 @@ class WindowControls:
             except OSError:
                 pass
 
-    def context_reply(self, hwnd, method="caret", x=None, y=None):
-        self._context.start(int(hwnd), method, x, y)
+    def context_reply(self, hwnd, method="caret", x=None, y=None, language="zh-CN", dark=False):
+        if type(hwnd) is not int or not 0 < hwnd < 2**63:
+            raise ValueError("无法识别当前窗口。")
+        self._context.start(hwnd, method, x, y, language, dark)
 
     def _selection_for_event(self, hwnd, x, y):
         if self._selection_closed:
@@ -118,6 +121,8 @@ class WindowControls:
             pass
 
     def _remember_correction(self, word):
+        from System import Exception as ClrException
+
         if not self._window.events.loaded.is_set():
             self._trace_correction("webview_unavailable")
             return
@@ -127,7 +132,8 @@ class WindowControls:
                 self._trace_correction("dictionary_" + result)
             else:
                 self._trace_correction("dictionary_unavailable")
-        except Exception:
+        except (webview.JavascriptException, webview.WebViewException, ClrException,
+                OSError, RuntimeError, TypeError, ValueError):
             self._trace_correction("dictionary_bridge_error")
 
     def voice_start(self, token, language, dark, pause_music=False):
@@ -194,11 +200,13 @@ class WindowControls:
         elif action == "close":
             self._window.hide()
 
-    def install_tray_icon(self):
+    def _install_tray_icon(self):
         from app_update import is_applying
         from System.Windows.Forms import CloseReason, ContextMenuStrip, NotifyIcon
 
         form = self._window.native
+        if form is None:
+            raise RuntimeError("Sayso 窗口尚未就绪。")
         target = Path(sys.executable).resolve()
         exiting = False
 
@@ -257,10 +265,35 @@ class WindowControls:
         self._minimized = True
 
 
+def bind_webview_session(view, url, token):
+    """Only the owned WebView can issue privileged API requests in desktop mode."""
+    def restrict_navigation(sender, event):
+        if str(event.Uri).split("#", 1)[0] not in (url + "/", url + "/index.html"):
+            event.Cancel = True
+
+    def attach_session(sender, event):
+        request = event.Request
+        if str(request.Uri).startswith(url + "/api/"):
+            request.Headers.SetHeader("X-Sayso-Session", token)
+
+    def when_ready(sender, event):
+        if event.IsSuccess:
+            sender.CoreWebView2.WebResourceRequested += attach_session
+
+    # The pinned pywebview Edge renderer already registers an all-resources filter.
+    # Its Python request_sent event is asynchronous and cannot reliably add a header.
+    view.NavigationStarting += restrict_navigation
+    if view.CoreWebView2 is None:
+        view.CoreWebView2InitializationCompleted += when_ready
+    else:
+        view.CoreWebView2.WebResourceRequested += attach_session
+
+
 def run_desktop(server):
     folder = Path(os.environ["LOCALAPPDATA"]) / "Shenggao" / ("Preview" if server.fixture else "Workspace")
     folder.mkdir(parents=True, exist_ok=True)
     api = WindowControls(server)
+    server.session_token = secrets.token_urlsafe(32)
     # Global dictation still needs the WebView while the window is minimized or hidden.
     current = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
     os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
@@ -273,18 +306,24 @@ def run_desktop(server):
         "Sayso", f"{server.url}/", width=1160, height=780, min_size=(480, 450),
         frameless=True, easy_drag=False, shadow=True, text_select=True, js_api=api,
     )
+    if window is None:
+        raise RuntimeError("无法创建 Sayso 窗口。")
     api._window = window
 
     def neutral_window_edge():
+        form = window.native
+        if form is None:
+            raise RuntimeError("Sayso 窗口尚未就绪。")
+        bind_webview_session(form.webview, server.url, server.session_token)
         # Avoid an accent-colored top edge inherited from Windows.
-        hwnd = window.native.Handle.ToInt64()
+        hwnd = form.Handle.ToInt64()
         none = ctypes.c_uint(0xfffffffe)
         ctypes.windll.dwmapi.DwmSetWindowAttribute(
             ctypes.c_void_p(hwnd), 34, ctypes.byref(none), ctypes.sizeof(none)
         )
 
     window.events.before_show += neutral_window_edge
-    window.events.before_show += api.install_tray_icon
+    window.events.before_show += api._install_tray_icon
     window.events.maximized += lambda: api.set_maximized(True)
     window.events.restored += lambda: api.set_maximized(False)
     window.events.minimized += api.set_minimized

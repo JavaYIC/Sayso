@@ -7,8 +7,8 @@ class VoiceOverlay:
         import clr
 
         clr.AddReference(str(Path(__file__).resolve().parent / "native" / "VoiceOverlay.dll"))
-        from System import Action, String
         from Shenggao.Native import DictationOverlay
+        from System import Action, String
 
         self._stop = Action[String](on_stop)
         self._cancel = Action[String](on_cancel)
@@ -47,12 +47,13 @@ class VoiceOverlay:
 
 class ReplyModeSelector:
     def __init__(self, form, select):
-        import clr
         from sqlite3 import Error as DatabaseError
 
+        import clr
+
         clr.AddReference(str(Path(__file__).resolve().parent / "native" / "VoiceOverlay.dll"))
-        from System import Boolean, Func, String
         from Shenggao.Native import ReplyModePicker
+        from System import Boolean, Func, String
 
         def save(mode):
             try:

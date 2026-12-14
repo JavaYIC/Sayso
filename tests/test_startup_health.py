@@ -1,18 +1,17 @@
 """Verify that restart confirmation works with populated model settings."""
 
+import json
+import sys
+import unittest
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import json
 from pathlib import Path
-import sys
 from threading import Thread
-import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "sayso"))
 from local_health import read_running_status
 from server import APP_ID, APP_VERSION, LocalServer
-
 
 STATUS = {"app": "voice-compare.windows", "version": "1.2.0", "fixture": False}
 

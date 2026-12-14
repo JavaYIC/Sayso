@@ -1,11 +1,10 @@
 """Normalize the Chinese portions of generated text before displaying or inserting it."""
 
+import re
 from functools import cache
 from pathlib import Path
-import re
 
 import opencc
-
 
 SIMPLIFIED_CHINESE_PROMPT = "输出中的中文一律使用简体字。保留其他语言、标点和原有格式。"
 _KANA_AND_HANGUL = "\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9f\u1100-\u11ff\u3130-\u318f\uac00-\ud7ff"

@@ -1,4 +1,31 @@
 const en = {
+  "无法读取口述统计。": "Dictation statistics unavailable.",
+  "今天": "Today", "向前翻页": "Previous weeks", "向后翻页": "Next weeks",
+  "分钟": "min", "秒": "sec", "按每分钟键入 40 字估算": "Estimated at 40 typed words per minute",
+  "取消": "Cancel", "编辑快捷键": "Edit shortcuts", "编辑词条": "Edit term", "搜索词条": "Search terms",
+  "已移除": "Removed", "没有匹配的词条": "No matching terms", "确认清除": "Confirm removal",
+  "取消录音": "Cancel recording", "录音中断。请重新录制。": "Recording interrupted. Record again.",
+  "本地设置未保存，请检查可用空间。": "Settings could not be saved. Check available disk space.",
+  "无法读取模型设置。请检查本地存储后重启 Sayso。": "Model settings are unavailable. Check local storage and restart Sayso.",
+  "模型列表保存失败，请重新测试连接。": "Could not save the model list. Test the connection again.",
+  "差异过多，已显示完整原文。": "Too many changes to highlight. Showing the full text.",
+  "模型返回的文字无效，请重试。": "The model returned invalid text. Try again.",
+  "当前窗口无法录音，请导入音频。": "Recording is unavailable. Import an audio file.",
+  "所选麦克风不可用。请在设置中选择其他设备。": "Selected microphone unavailable. Choose another in Settings.",
+  "麦克风暂时不可用。请检查设备，或导入音频。": "Microphone unavailable. Check your device or import audio.",
+  "无法开始录音。请检查麦克风，或导入音频。": "Cannot record. Check the microphone or import audio.",
+  "当前密钥没有可用于语音转写的模型。": "No transcription model is available for this key.",
+  "当前密钥没有可用于原生润色的模型。": "No audio polish model is available for this key.",
+  "DeepSeek API 密钥无效，请检查后重试。": "The DeepSeek API key is invalid. Check it and try again.",
+  "DeepSeek API 额度不足，请检查项目额度。": "Insufficient DeepSeek API quota.",
+  "无法连接 DeepSeek，请检查网络。": "Cannot connect to DeepSeek. Check the network.",
+  "DeepSeek 请求超时，请稍后重试。": "DeepSeek timed out. Try again later.",
+  "DeepSeek 服务暂不可用，请稍后重试。": "DeepSeek is temporarily unavailable. Try again later.",
+  "DeepSeek 请求过于频繁，请稍后重试。": "Too many DeepSeek requests. Try again later.",
+  "DeepSeek 没有返回完整成稿。": "DeepSeek returned an incomplete result.",
+  "OpenAI 没有返回完整成稿。": "OpenAI returned an incomplete result.",
+  "未取得可靠的口述正文，请重试。": "Could not retrieve a valid dictation. Try again.",
+  "未取得完整的口述正文，请重试。": "Dictation was incomplete. Try again.",
   "划词翻译": "Translate selection",
   "翻译服务": "Provider",
   "翻译模型": "Translation model",
@@ -21,8 +48,8 @@ const en = {
   "请输入有效格式的 DeepSeek API 密钥。": "Enter a valid DeepSeek API key.",
   "请选择 DeepSeek 润色模型。": "Choose a DeepSeek polish model.",
   "对照方式": "Comparison mode",
-  "GPT 路线对照": "GPT workflow comparison",
-  "三方对照": "Three-way comparison",
+  "仅 GPT": "GPT only",
+  "三方对照": "Three-way",
   "等待添加 Typeless 结果": "Add the Typeless result",
   "口述润色": "Dictation polish",
   "请选择有效的口述润色模式。": "Choose a valid dictation polish mode.",
@@ -45,8 +72,8 @@ const en = {
   "日常口述（原生润色）": "Dictation (audio polish)", "模型选择未保存。": "Could not save the model selection.",
   "未检测到语音": "No speech detected",
   "上下文提取方式": "Context source", "光标上方的消息": "Message above caret", "鼠标所在文本块": "Text block under pointer", "当前窗口可见文字": "Visible window text",
-  "首页": "Home", "升级并重启": "Update and restart", "活动日历": "Activity calendar",
-  "正在下载更新…": "Downloading update…", "正在升级…": "Updating…",
+  "首页": "Home", "升级并重启": "Update & restart", "活动日历": "Activity calendar",
+  "正在下载更新…": "Downloading…", "正在升级…": "Updating…",
   "暂时无法升级，请重试。": "Could not update. Please try again.",
   "当前操作还没结束，请完成后再升级。": "Finish the current action before updating.",
   "更新包未通过验证，或安装目录暂不可写。请稍后重试。": "Could not verify the update or write to the install folder. Try again shortly.",
@@ -68,7 +95,7 @@ const en = {
   "当日使用": "Selected day", "这一年还没有使用记录。": "No activity recorded this year.",
   "无法读取使用记录。": "Could not load usage data.", "重试": "Retry", "详情与快捷键": "Details and shortcuts",
   "口述结果": "Dictation result", "开始口述": "Start dictation", "停止口述": "Stop dictation", "正在生成": "Generating", "复制": "Copy",
-  "Sayso": "Sayso", "口述字数": "Dictated words", "节省时间": "Time saved", "平均口述速度": "Dictation speed", "总口述时间": "Dictation time", "小时": "h", "字": "words", "字/分": "wpm", "天": "days", "当前连续天数": "Current streak", "最长连续天数": "Longest streak", "上下文回复": "Context reply", "无法打开上下文识别窗口": "Could not open context recognition", "工作模式": "Workspace mode", "语音对照": "Voice comparison",
+  "Sayso": "Sayso", "口述字数": "Dictated words", "节省时间": "Time saved", "平均口述速度": "Dictation speed", "总口述时间": "Dictation time", "小时": "h", "字": "words", "字/分": "wpm", "天": "days", "当前连续天数": "Current streak", "最长连续天数": "Longest streak", "上下文回复": "Context reply", "无法打开上下文识别窗口": "Could not open context recognition", "工作模式": "Workspace mode", "语音对照": "Compare",
   "翻译": "Translate", "随便问": "Ask", "语音翻译": "Voice translation",
   "导入音频": "Import audio", "录音": "Record", "准备录音": "Preparing",
   "停止录音": "Stop recording", "麦克风": "Microphone", "未载入音频": "No audio loaded",
@@ -112,6 +139,7 @@ const en = {
   "无法读取密钥状态。": "Could not read the key status.",
   "无法更新密钥。": "Could not update the key.",
   "无法读取已保存的密钥，请重新输入或清除密钥。": "Could not read the saved key. Enter it again or clear it.",
+  "密钥验证失败，状态未能保存。请重新测试连接。": "Key rejected. Status could not be saved. Test the connection again.",
   "无法安全保存密钥，请重试。": "Could not securely save the key. Try again.",
   "无法清除已保存的密钥，请重试。": "Could not clear the saved key. Try again.",
   "连接测试已失效，请重新测试。": "The connection test expired. Test again.",
@@ -166,10 +194,12 @@ const en = {
   "无法更改 Windows 开机启动设置。": "Could not change launch at Windows sign-in.",
   "无法启用 Windows 全局快捷键。": "Could not enable Windows shortcuts.",
   "无法写入剪贴板，请选中文字复制。": "Could not copy. Select the text to copy it manually.",
+  "复制失败，按 Ctrl+C 复制。": "Copy failed. Press Ctrl+C to copy.",
   "无法播放这段音频。": "Could not play the audio.",
   "本机服务未连接，请重新打开 Sayso。": "Reopen Sayso to reconnect the local service.",
   "本机服务连接中断，请重试。": "Connection to the local service was lost. Try again.",
   "对照失败，请重试。": "Could not compare. Try again.",
+  "失败，已保留上次结果": "Failed, previous result kept",
   "无法读取音频，请重试。": "Could not read the audio. Try again.",
   "未录到音频，请重试。": "No audio was recorded. Try again.",
   "无法打开麦克风。": "Could not open the microphone.",
@@ -178,10 +208,10 @@ const en = {
 const zhByEnglish = new Map(Object.entries(en).map(([zh, english]) => [english, zh]));
 let locale = "zh-CN";
 export function setLocale(next) { locale = next === "en" ? "en" : "zh-CN"; }
-export function t(text) { return locale === "en" ? (en[text] || text) : text; }
+export function t(text) { return locale === "en" && Object.hasOwn(en, text) ? en[text] : text; }
 
 const sourceText = new WeakMap();
-const skip = ".result-text, .removed-text, [data-dictionary-term], #audioName, #audioInfo, #noticeText, #toastText, #targetList, select, textarea, script, style, #activeTarget";
+const skip = ".result-text, .removed-text, [data-dictionary-term], #audioName, #audioInfo, #noticeText, #toastText, #targetList, select:not(#polishStrength,#contextMethod,#comparisonMode), textarea, script, style, #activeTarget";
 export function translateStatic() {
   document.documentElement.lang = locale;
   document.title = t("Sayso");
@@ -193,7 +223,7 @@ export function translateStatic() {
     if (!existing) continue;
     let source = sourceText.get(node);
     if (!source) {
-      source = en[existing] ? existing : zhByEnglish.get(existing);
+      source = Object.hasOwn(en, existing) ? existing : zhByEnglish.get(existing);
       if (!source) continue;
       sourceText.set(node, source);
     }
@@ -205,7 +235,7 @@ export function translateStatic() {
     for (const attribute of ["aria-label", "title", "placeholder"]) {
       if (!element.hasAttribute(attribute)) continue;
       const old = element.getAttribute(attribute);
-      const source = en[old] ? old : zhByEnglish.get(old);
+      const source = Object.hasOwn(en, old) ? old : zhByEnglish.get(old);
       if (source) element.setAttribute(attribute, t(source));
     }
   }

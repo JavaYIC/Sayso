@@ -3,13 +3,13 @@ import base64
 import io
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
 import threading
+import wave
+from pathlib import Path
 from unittest.mock import patch
 from urllib.request import Request, urlopen
-import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "sayso"))
 import server
@@ -62,6 +62,21 @@ def check():
         "body": '打開 GitHub 後，檢查後臺設置。\n\n1. 保留「著作」和 {API}。\n2. 東京で会議をします。',
         "literal_format": False,
     })))
+    for original, normalized, literal in (
+        ("1. 关闭预览窗口。", "关闭预览窗口。", False),
+        ("一、关闭预览窗口。", "关闭预览窗口。", False),
+        ("1. 关闭预览窗口。\n\n2. 保存文件。", "1. 关闭预览窗口。\n\n2. 保存文件。", False),
+        ("1.5 小时后提醒我。", "1.5 小时后提醒我。", False),
+        ("1. 引用里的原文", "1. 引用里的原文", True),
+    ):
+        expected.append(normalized)
+        replies.append(completion(json.dumps({"body": original, "literal_format": literal})))
+    expected.append("请做这件事。\n\n关闭预览窗口。")
+    replies.append(completion(json.dumps({
+        "body": "请做这件事。\n\n1. 关闭预览窗口。",
+        "literal_format": False,
+        "blocks": [{"paragraph": "请做这件事。", "items": ["关闭预览窗口。"]}],
+    })))
     replies[0]["finish_reason"] = "stop"  # Audio model also uses stop with a valid tool call.
     malformed = [{"finish_reason":"stop","message":{"content": value}} for value, _ in cases]
     for args in ('{"other":"正文"}', '{"body":1,"literal_format":false}', '{"body":"甲","body":"乙","literal_format":false}', 'bad'):
@@ -69,6 +84,7 @@ def check():
     for leaked in ('{"new_field":"正文"}','{"正文"}','"正文"', '```json\\n{}\\n```', '[无语音]', '[無語音]'):
         malformed.append(completion(json.dumps({"body": leaked, "literal_format":False})))
     malformed.append(completion(json.dumps({**formatted, "body": "重复正文"})))
+    malformed.append(completion(json.dumps({"body": '1. {"text":"正文"}', "literal_format": False})))
     malformed.append(completion(json.dumps({**formatted, "blocks": [{"paragraph": "正文", "items": [None]}]})))
     outputs = iter(replies + malformed)
 

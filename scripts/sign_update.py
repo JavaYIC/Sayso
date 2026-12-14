@@ -2,8 +2,8 @@
 
 import argparse
 import base64
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, utils

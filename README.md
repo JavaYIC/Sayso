@@ -27,12 +27,12 @@ Sayso 运行时，以下快捷键可在其他应用里使用。可在「设置 �
 ## 功能
 
 - **口述**支持单次录音最多五分钟，提供简单润色、正规润色和大文豪模式。简单润色修正明显错字和口误，清理无意义的语气词。正规润色可按内容分段或列清单。大文豪模式使用更有文采的表达。
-- **听写词典**保存人名、术语和专有拼写。口述自动填入后，在同一个受支持的输入框里修改错词，Sayso 可把正确写法收录到「自动添加」。最近一次自动添加可撤销。
+- **听写词典**保存人名、术语和专有拼写。口述自动填入后，在同一个受支持的输入框里修改错词，Sayso 可把正确写法收录到「自动添加」。在词典中按 `Ctrl+F` 搜索，编辑时按 `Esc` 取消。最近一次自动添加或移除可撤销。
 - **录音时暂停音乐**通过 Windows 媒体控制暂停正在播放的音乐。结束或取消录音后，恢复本次暂停的播放。
 - **划词翻译**在小窗显示原文和译文，可用 Windows 已安装的语音朗读原文。它的翻译服务与模型独立设置，可让口述走 DeepSeek、划词翻译走 GPT。
 - **上下文回复**可提取光标上方的消息、鼠标所在文本块或当前窗口可见文字。虚线框可帮助确认识别范围，弹窗显示识别原文和回复草稿。正常、恋爱和对线三种模式的提示词可在设置中修改。
 - **语音对照**用同一段录音查看原始转写、直接由音频生成的润色稿、以及先转写再润色的结果。也可以让 GPT 和 DeepSeek 按同一份原始转写生成润色稿，并比较耗时。
-- **首页**按天记录使用情况，显示口述字数、时长、活跃天数及连续使用记录。
+- **首页**按天记录使用情况，显示口述字数、时长、活跃天数及连续使用记录。聚焦热图后，上下键按天移动，左右键按周移动，`Home` 和 `End` 跳到当前范围的首日和末日。
 - **系统托盘**显示 Sayso 鹦鹉图标。关闭主窗口后，快捷键仍可用。双击图标重新打开窗口，右键选择「退出 Sayso」结束应用。
 
 ## 模型与数据
@@ -61,9 +61,23 @@ powershell -ExecutionPolicy Bypass -File scripts/build.ps1
 | `src/sayso/web/` | 界面、样式和图标 |
 | `src/sayso/native/` | Windows C# 原生组件 |
 | `scripts/` | 构建与测试入口 |
-| `tests/` | 后端功能测试 |
+| `tests/` | 服务测试、界面回归测试和 Windows 桥接类型声明 |
 
 发布记录见 [CHANGELOG.md](CHANGELOG.md)。第三方组件的许可和署名见 [THIRD-PARTY.txt](THIRD-PARTY.txt)。
+
+### 其他本地检查
+
+构建环境可另装 Ruff 和 mypy。界面测试需要 Node.js、Playwright 和 Chromium，使用临时演示服务、合成录音与隔离存储，无需 API 密钥。
+
+```powershell
+python -m ruff check src scripts tests
+python -m mypy
+node tests/ui_smoke.cjs
+powershell -NoProfile -Sta -File tests/native_context.ps1
+./build/native/ChatContext.exe --self-test
+```
+
+如需指定测试解释器或浏览器，可在当前终端设置 `SAYSO_PYTHON` 或 `SAYSO_CHROMIUM`。最后两项需先完成 Windows 构建，分别检查文字分组与回复窗口布局，以及 Windows 对合成图片的识别。开发时如只需查看页面，使用 `python src/sayso/server.py --no-window --port 0 --fixture` 打开临时演示服务。桌面会话校验仅用于打包版内置窗口，请勿对外转发调试端口。
 
 ### 发布新版
 

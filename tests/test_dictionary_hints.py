@@ -1,11 +1,12 @@
 """Verify vocabulary reaches the configured recognition and polishing APIs."""
 
-from email import policy
-from email.parser import BytesParser
 import json
-from pathlib import Path
 import sys
 import unittest
+from email import policy
+from email.parser import BytesParser
+from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "sayso"))
@@ -13,7 +14,7 @@ import server
 
 
 class DictionaryHintTests(unittest.TestCase):
-    entries = ["Obsidian", "星羽契约", "ACME Cloud, Inc.", "vector<T>"]
+    entries: ClassVar[list[str]] = ["Obsidian", "星羽契约", "ACME Cloud, Inc.", "vector<T>"]
     vocabulary = "\r\n".join([*entries, "Obsidian"])
 
     def transcription_fields(self, model, vocabulary):

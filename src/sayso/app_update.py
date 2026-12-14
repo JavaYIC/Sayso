@@ -1,12 +1,9 @@
 """Verify, stage and apply signed updates for the installed Windows app."""
 import base64
-from contextlib import contextmanager
 import ctypes as ct
-from ctypes import wintypes as w
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -14,6 +11,9 @@ import sys
 import threading
 import time
 import uuid
+from contextlib import contextmanager
+from ctypes import wintypes as w
+from pathlib import Path
 
 from local_health import read_running_status
 from update_public import RELEASE_PUBLIC
@@ -26,7 +26,7 @@ _GITHUB_CHECK_EVERY = 300
 _GITHUB_RETRY_AFTER = 60
 _github_release = None
 _github_checking = False
-_github_check_after = 0
+_github_check_after = 0.0
 
 
 def canonical(value):
@@ -94,9 +94,14 @@ def read_offer(folder, expected_target=None):
         raw = stream.read(4097)
     if len(raw) > 4096:
         raise ValueError("Release manifest too large")
-    envelope = json.loads(raw)
-    data = envelope["release"]
-    if not isinstance(data, dict) or not signed(canonical(data), base64.b64decode(envelope["signature"], validate=True)):
+    try:
+        envelope = json.loads(raw)
+        data = envelope["release"]
+        signature = base64.b64decode(envelope["signature"], validate=True)
+        valid = isinstance(data, dict) and signed(canonical(data), signature)
+    except (KeyError, TypeError, RecursionError, ValueError):
+        raise ValueError("Invalid release manifest") from None
+    if not valid:
         raise ValueError("Invalid release signature")
     name = data["name"]
     if (data["product"] != "shenggao-windows-x64" or Path(name).name != name or ":" in name

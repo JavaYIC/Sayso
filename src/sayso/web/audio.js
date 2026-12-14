@@ -5,6 +5,7 @@ const MAX_IMPORT_SECONDS = 2 * 60;
 const MAX_IMPORT_BYTES = 32 * 1024 * 1024;
 const SAMPLE_RATE = 16000;
 const PEAK_COUNT = 104;
+const TRANSCRIPTION_CONTAINERS = { "audio/webm": "webm", "audio/ogg": "ogg" };
 
 function pcmWav(bytes) {
   if (bytes.byteLength < 44) return false;
@@ -72,7 +73,7 @@ function encodeWav(channels, length) {
   return new Blob([view.buffer], { type: "audio/wav" });
 }
 
-async function prepareAudio(file, fromMicrophone) {
+async function prepareAudio(file, fromMicrophone, compactTransfer = false) {
   if (!file.size) throw Object.assign(new Error("音频为空。"), {code:"no_speech"});
   if (file.size > MAX_IMPORT_BYTES) throw new Error("文件超过 32 MB，请先截取一段。");
 
@@ -96,11 +97,18 @@ async function prepareAudio(file, fromMicrophone) {
   const channels = Array.from({ length: decoded.numberOfChannels }, (_, index) => decoded.getChannelData(index));
   const peaks = describeWaveform(channels, length);
   const keepOriginal = format && file.size <= MAX_AUDIO_BYTES && length === decoded.length && !fromMicrophone;
+  const blob = keepOriginal ? file.slice(0, file.size, format === "wav" ? "audio/wav" : "audio/mpeg") : encodeWav(channels, length);
+  const compactFormat = TRANSCRIPTION_CONTAINERS[file.type.split(";", 1)[0]];
+  const transcription = compactTransfer && compactFormat && file.size < blob.size
+    && file.size <= MAX_AUDIO_BYTES && length === decoded.length
+    ? { blob: file, format: compactFormat }
+    : null;
   return {
-    blob: keepOriginal ? file.slice(0, file.size, format === "wav" ? "audio/wav" : "audio/mpeg") : encodeWav(channels, length),
+    blob,
     format: keepOriginal ? format : "wav",
     duration: length / SAMPLE_RATE,
     peaks,
+    transcription,
   };
 }
 
@@ -128,17 +136,7 @@ function microphoneError(error) {
   return "无法开始录音。请检查麦克风，或导入音频。";
 }
 
-export async function listMicrophones() {
-  if (!navigator.mediaDevices?.enumerateDevices) return [];
-  const devices = await navigator.mediaDevices.enumerateDevices();
-  return devices.filter(device => device.kind === "audioinput" && device.deviceId)
-    .map((device, index) => ({
-      deviceId: device.deviceId,
-      label: device.label || `麦克风 ${index + 1}`,
-    }));
-}
-
-export async function startRecording(onLevel = () => {}, deviceId = "") {
+export async function startRecording(onLevel = () => {}, deviceId = "", { compactTransfer = false } = {}) {
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder !== "function") {
     throw new Error("当前窗口无法录音，请导入音频。");
   }
@@ -161,8 +159,12 @@ export async function startRecording(onLevel = () => {}, deviceId = "") {
   let meterFrame;
   let stopTimer;
   let cancelled = false;
+  let requestedStop = false;
+  let released = false;
 
   function release() {
+    if (released) return;
+    released = true;
     clearTimeout(stopTimer);
     clearTimeout(meterFrame);
     stream.getTracks().forEach(track => track.stop());
@@ -177,17 +179,27 @@ export async function startRecording(onLevel = () => {}, deviceId = "") {
     recorder.addEventListener("dataavailable", event => {
       if (!cancelled && event.data.size) chunks.push(event.data);
     });
-    recorder.addEventListener("error", () => {
+    function interrupted() {
+      if (cancelled) return;
+      cancelled = true;
+      chunks.length = 0;
       release();
       reject(new Error("录音中断。请重新录制。"));
-    }, { once: true });
+    }
+    recorder.addEventListener("error", interrupted, { once: true });
+    for (const track of stream.getTracks()) {
+      track.addEventListener?.("ended", () => {
+        if (!requestedStop && !released) interrupted();
+      }, { once: true });
+    }
     recorder.addEventListener("stop", async () => {
+      if (!requestedStop) return interrupted();
       release();
       if (cancelled) return;
       const audio = new Blob(chunks, { type: recorder.mimeType });
       chunks.length = 0;
       try {
-        resolve(await prepareAudio(audio, true));
+        resolve(await prepareAudio(audio, true, compactTransfer));
       } catch (error) {
         reject(error);
       }
@@ -197,6 +209,7 @@ export async function startRecording(onLevel = () => {}, deviceId = "") {
   recording.catch(() => {});
 
   function stopRecorder() {
+    requestedStop = true;
     if (recorder.state !== "inactive") recorder.stop();
   }
 
@@ -231,6 +244,7 @@ export async function startRecording(onLevel = () => {}, deviceId = "") {
   }
 
   return {
+    finished: recording,
     stop() {
       stopRecorder();
       return recording;

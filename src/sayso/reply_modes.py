@@ -1,11 +1,10 @@
 """Local settings for context-reply modes and their editable prompts."""
 
-from contextlib import closing
 import sqlite3
+from contextlib import closing
 from threading import Lock
 
 from chinese_text import SIMPLIFIED_CHINESE_PROMPT
-
 
 DEFAULT_PROMPTS = {
     "normal": "把对方当作普通网友，平等、友善地回应。先接住对方刚说的重点，再自然表达看法。可以礼貌地不同意，避免攻击、阴阳怪气和刻意说教。",
@@ -30,7 +29,11 @@ class ReplyModes:
         if path is not None and path.is_file():
             try:
                 with closing(sqlite3.connect(path)) as db:
-                    self.values = dict(db.execute("SELECT name, value FROM reply_modes"))
+                    for name, value in db.execute("SELECT name, value FROM reply_modes"):
+                        if not isinstance(value, str) or not value.strip() or len(value) > MAX_PROMPT:
+                            continue
+                        if name in DEFAULT_PROMPTS or (name == "selected" and value in DEFAULT_PROMPTS):
+                            self.values[name] = value
             except sqlite3.Error:
                 pass
 

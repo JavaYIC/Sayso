@@ -4,10 +4,10 @@ import base64
 import io
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
 import threading
+from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -57,7 +57,7 @@ def run_test():
                 if deepseek_error:
                     raise HTTPError(url, 401, "Unauthorized", {}, io.BytesIO(b'{"error":{}}'))
                 response = {"choices": [{"finish_reason": "stop", "message": {
-                    "content": envelope("改到週五。")
+                    "content": envelope("1、改到週五。")
                 }}]}
             else:
                 raise AssertionError(f"Unexpected upstream {url}")

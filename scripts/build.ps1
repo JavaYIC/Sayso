@@ -78,7 +78,7 @@ $winrtReferences = @(
 )
 $contextSources = @('ChatContext.cs', 'FocusedInput.cs', 'ResultAction.cs') |
     ForEach-Object { Join-Path $nativeSource $_ }
-& $compiler /nologo /target:exe /optimize+ "/out:$nativeOutput/ChatContext.exe" @nativeReferences `
+& $compiler /nologo /target:exe /optimize+ /warnaserror+ "/out:$nativeOutput/ChatContext.exe" @nativeReferences `
     @winrtReferences @contextSources
 if ($LASTEXITCODE -ne 0) {
     throw 'Building the Windows context helper failed.'
@@ -123,4 +123,16 @@ $executable = Get-Item -LiteralPath (Join-Path $dist 'Sayso.exe')
 if ($executable.VersionInfo.ProductVersion -ne $fileVersion) {
     throw "Sayso.exe has an unexpected product version. Expected $fileVersion."
 }
-Get-FileHash -LiteralPath $executable.FullName -Algorithm SHA256
+$hash = Get-FileHash -LiteralPath $executable.FullName -Algorithm SHA256
+$manifest = Join-Path $dist 'Sayso.update.json'
+if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+    try {
+        $existing = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+        if ($existing.release.sha256 -ne $hash.Hash) {
+            Write-Warning 'Sayso.update.json belongs to a different build. Sign this executable before publishing.'
+        }
+    } catch {
+        Write-Warning 'Could not verify Sayso.update.json. Sign this executable before publishing.'
+    }
+}
+$hash

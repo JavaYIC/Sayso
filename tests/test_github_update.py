@@ -4,17 +4,17 @@ import hashlib
 import hmac
 import io
 import json
-from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from contextlib import nullcontext
+from pathlib import Path
+from unittest.mock import Mock, patch
 from urllib.request import Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "sayso"))
 import app_update
 import github_update
-
 
 API = "https://api.github.com/repos/JavaYIC/Sayso/releases/latest"
 RELEASE = "https://github.com/JavaYIC/Sayso/releases/download/v1.2/"
@@ -106,9 +106,8 @@ class GitHubUpdates(unittest.TestCase):
             b'{"release":{},"signature":"not base64!"}',
         )
         for raw in cases:
-            with self.subTest(raw=raw):
-                with self.assertRaises(github_update.UpdateError):
-                    github_update.read_manifest(raw)
+            with self.subTest(raw=raw), self.assertRaises(github_update.UpdateError):
+                github_update.read_manifest(raw)
 
     def test_discovery_selects_newer_stable_release(self):
         raw = envelope(RECORD)
@@ -123,16 +122,17 @@ class GitHubUpdates(unittest.TestCase):
             (self.releases(), "1.2.0"),
             (self.releases(), "2.0.0"),
         ):
-            with self.subTest(metadata=metadata, current=current):
-                with self.transport({API: metadata}) as transport:
-                    self.assertIsNone(github_update.check(current))
-                    self.assertEqual([call.args[0] for call in transport.call_args_list], [API])
+            with self.subTest(metadata=metadata, current=current), self.transport({API: metadata}) as transport:
+                self.assertIsNone(github_update.check(current))
+                self.assertEqual([call.args[0] for call in transport.call_args_list], [API])
 
     def test_discovery_rejects_signed_manifest_for_a_different_tag(self):
         wrong_tag = envelope({**RECORD, "version": "1.3.0"})
-        with self.transport({API: self.releases(), MANIFEST_URL: wrong_tag}):
-            with self.assertRaises(github_update.UpdateError):
-                github_update.check("1.1.0")
+        with (
+            self.transport({API: self.releases(), MANIFEST_URL: wrong_tag}),
+            self.assertRaises(github_update.UpdateError),
+        ):
+            github_update.check("1.1.0")
 
     def test_redirects_are_limited_to_github_https_asset_hosts(self):
         request = Request(EXE_URL)
@@ -163,19 +163,21 @@ class GitHubUpdates(unittest.TestCase):
             (PAYLOAD, "1.1.0", False),
         )
         for payload, version, works in cases:
-            with self.subTest(length=len(payload), version=version, works=works):
-                with tempfile.TemporaryDirectory() as folder:
-                    destination = Path(folder) / "pending.exe"
-                    with self.transport({EXE_URL: payload}), patch.object(
-                        app_update, "windows_version", return_value=version
-                    ):
-                        if works:
+            with (
+                self.subTest(length=len(payload), version=version, works=works),
+                tempfile.TemporaryDirectory() as folder,
+            ):
+                destination = Path(folder) / "pending.exe"
+                with self.transport({EXE_URL: payload}), patch.object(
+                    app_update, "windows_version", return_value=version
+                ):
+                    if works:
+                        github_update.download(RECORD, destination)
+                        self.assertEqual(destination.read_bytes(), PAYLOAD)
+                    else:
+                        with self.assertRaises(github_update.UpdateError):
                             github_update.download(RECORD, destination)
-                            self.assertEqual(destination.read_bytes(), PAYLOAD)
-                        else:
-                            with self.assertRaises(github_update.UpdateError):
-                                github_update.download(RECORD, destination)
-                            self.assertFalse(destination.exists())
+                        self.assertFalse(destination.exists())
 
     def test_staged_package_is_reused_and_authenticated_before_install(self):
         previous = b"MZ current Windows application"
@@ -203,17 +205,59 @@ class GitHubUpdates(unittest.TestCase):
                     app_update.read_github_offer(staged, target)
                 self.assertEqual(target.read_bytes(), previous)
 
+    def test_malformed_local_manifest_cannot_break_update_check(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "Sayso.exe"
+            target.write_bytes(b"original")
+            staged = target.parent / ".updates"
+            staged.mkdir()
+            (staged / "pending.exe").write_bytes(PAYLOAD)
+            for raw in (b"[" * 1600 + b"]" * 1600, b"{}", b"null", b"{"):
+                (staged / "release.json").write_bytes(raw)
+                self.assertIsNone(app_update.local_offer(target))
+            self.assertEqual(target.read_bytes(), b"original")
+
+    def test_failed_start_restores_and_relaunches_the_original_executable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "Sayso.exe"
+            target.write_bytes(b"original")
+            staged = target.parent / ".updates"
+            staged.mkdir()
+            (staged / "pending.exe").write_bytes(PAYLOAD)
+            info = {**RECORD, "from_sha256": app_update.digest(target)}
+            launches = []
+
+            def launch(path, args):
+                launches.append((path.read_bytes(), args))
+                return Mock(poll=lambda: 1, returncode=1)
+
+            with (
+                patch.object(app_update, "read_install_offer", return_value=info),
+                patch.object(app_update, "mutex", return_value=nullcontext(True)),
+                patch.object(app_update, "target_windows", return_value=[]),
+                patch.object(app_update, "close_window"),
+                patch.object(app_update, "running_version", return_value=None),
+                patch.object(app_update, "launch", side_effect=launch),
+                self.assertRaisesRegex(RuntimeError, "已恢复"),
+            ):
+                app_update.apply(staged, 40001)
+            args = ["--port", "40001"]
+            self.assertEqual(launches, [(PAYLOAD, args), (b"original", args)])
+            self.assertEqual(target.read_bytes(), b"original")
+            self.assertFalse(list(staged.glob("install-*")))
+
     def test_failed_download_leaves_original_and_no_staged_offer(self):
         previous = b"MZ current Windows application"
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / "Sayso.exe"
             target.write_bytes(previous)
             staged = target.parent / ".updates" / "github"
-            with self.transport({EXE_URL: PAYLOAD[:-1]}), patch.object(
-                app_update, "windows_version", return_value="1.1.0"
+            with (
+                self.transport({EXE_URL: PAYLOAD[:-1]}),
+                patch.object(app_update, "windows_version", return_value="1.1.0"),
+                self.assertRaises(github_update.UpdateError),
             ):
-                with self.assertRaises(github_update.UpdateError):
-                    app_update.stage_github_offer(target, RECORD, envelope(RECORD))
+                app_update.stage_github_offer(target, RECORD, envelope(RECORD))
             self.assertEqual(target.read_bytes(), previous)
             self.assertEqual(list(staged.iterdir()), [])
 

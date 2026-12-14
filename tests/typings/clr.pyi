@@ -1,0 +1,3 @@
+"""pythonnet entry point used to load the runtime's CLR assemblies."""
+
+def AddReference(name: str) -> object: ...

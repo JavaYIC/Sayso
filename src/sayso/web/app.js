@@ -2,7 +2,7 @@ import { decodeAudio, startRecording, fileToBase64, MAX_RECORD_SECONDS } from "/
 
 import {
   initPreferences, initWindows, openPreferenceTab, muteForRecording, releaseNativeAudio,
-  soundCue, selectedTarget, prefs, remember
+  soundCue, selectedTarget, prefs, savePreferences
 } from "/preferences.js";
 import { t } from "/i18n.js";
 import { refreshUsage, renderUsage } from "/usage.js";
@@ -48,6 +48,7 @@ const state = {
   hasKey: false,
   hasSavedKey: false,
   statusLoaded: false,
+  statusPending: false,
   keyVerified: false,
   justVerified: false,
   credentialBusy: false,
@@ -66,6 +67,7 @@ const state = {
   recorder: null,
   recordedAt: 0,
   recordTimer: 0,
+  pendingMic: null,
   toastTimer: 0,
   visibleBars: 0
 };
@@ -73,10 +75,13 @@ const state = {
 const deepseek = bindDeepSeek($, {
   fixture: () => state.fixture || state.serviceError || !state.statusLoaded,
   selectedModel: () => prefs.deepseekModel,
-  setSelectedModel: model => { prefs.deepseekModel = model; remember(); },
+  setSelectedModel: model => {
+    if (!savePreferences({ deepseekModel: model })) $.deepseekModel.value = prefs.deepseekModel;
+  },
   onChange: () => {
     syncComparisonMode();
     updateSettings();
+    updateApiStatus();
     renderResults();
   }
 });
@@ -106,13 +111,13 @@ function setMode(mode) {
   const idle = mode === "idle";
   const comparing = mode === "comparing";
   $.pickAudio.disabled = !idle;
-  $.record.disabled = !(idle || recording);
+  $.record.disabled = !(idle || recording || mode === "requesting");
   $.record.dataset.recording = String(recording);
   $.recordIcon.dataset.icon = recording ? "stop" : mode === "requesting" ? "circle-notch" : "microphone";
   const isQuick = !!state.captureTask || state.workspace === "usage";
   const generating = state.captureTask && (mode === "loading" || comparing);
   $.recordLabel.textContent = t(recording ? (isQuick ? "停止口述" : "停止录音") :
-    mode === "requesting" ? "准备录音" : generating ? "正在生成" : isQuick ? "开始口述" : "录音");
+    mode === "requesting" ? "取消录音" : generating ? "正在生成" : isQuick ? "开始口述" : "录音");
   $.clearAudio.disabled = !idle;
   $.compare.disabled = !idle || !state.audio || state.serviceError;
   $.comparisonMode.disabled = !idle;
@@ -124,9 +129,10 @@ function setMode(mode) {
   $.activeTarget.disabled = !idle;
   for (const button of document.querySelectorAll("[data-mode]")) button.disabled = !idle;
   $.audioPanel.dataset.state = recording ? "recording" : state.audio ? "ready" : "empty";
-  $.play.disabled = !state.audio || recording;
-  $.seek.disabled = !state.audio || recording;
+  $.play.disabled = $.seek.disabled = !state.audio || recording || mode === "requesting" || mode === "loading";
   $.results.setAttribute("aria-busy", String(comparing));
+  $.voiceSection.setAttribute("aria-busy", String(comparing));
+  $.openReference.disabled = !idle;
   if (!recording && state.audio) drawWave(state.audio.peaks);
 }
 
@@ -161,20 +167,24 @@ function applyCredentialStatus(status) {
 }
 
 function updateApiStatus() {
-  const verified = state.keyVerified && !state.keyTestRequest && !$.apiKey.value.trim();
-  const status = state.serviceError ? "error" : state.fixture ? "fixture" : verified ? "verified" : state.hasKey ? "ready" : "missing";
+  const needsDeepSeek = state.dictationProvider === "deepseek";
+  const verified = state.keyVerified && !state.keyTestRequest && !$.apiKey.value.trim() &&
+    (!needsDeepSeek || (deepseek.status.keyVerified && !deepseek.busy && !$.deepseekKey.value.trim()));
+  const ready = state.hasKey && (!needsDeepSeek || deepseek.status.hasKey);
+  const status = state.serviceError ? "error" : state.fixture ? "fixture" : verified ? "verified" : ready ? "ready" : "missing";
   const labels = { error: "服务未连接", fixture: "演示模式", verified: "API 已连接", ready: "API 已配置", missing: "配置 API" };
   $.apiStatus.dataset.state = status;
   $.apiLabel.textContent = t(labels[status]);
   $.apiStatus.setAttribute("aria-label", $.apiLabel.textContent);
-  $.apiStatus.title = status === "verified" && !state.justVerified ? t("上次测试成功") : $.apiLabel.textContent;
+  $.apiStatus.title = status === "error" ? t("重试") : status === "verified" && !state.justVerified
+    ? t("上次测试成功") : $.apiLabel.textContent;
 }
 
 function updateSettings() {
   const draft = $.apiKey.value.trim();
   const testing = !!state.keyTestRequest;
   const busy = state.credentialBusy;
-  $.apiKey.disabled = state.fixture || busy;
+  $.apiKey.disabled = state.fixture || busy || state.serviceError || !state.statusLoaded;
   $.apiKey.placeholder = state.hasSavedKey && !state.credentialError ? t("已配置，可输入新密钥替换") : "sk-…";
   $.keyHint.textContent = t(state.fixture ? "演示模式不会调用 OpenAI" :
     !draft && state.hasKey && !state.hasSavedKey ? "可使用启动环境中的密钥" :
@@ -283,6 +293,7 @@ function openSettings(focusKey) {
   openPreferenceTab(focusKey ? tab : undefined);
   $.settings.showModal();
   if (focusKey && !state.fixture) (tab === "deepseek" ? $.deepseekKey : $.apiKey).focus();
+  else $.settings.querySelector('[role="tab"][aria-selected="true"]').focus();
 }
 
 function bindModelSettings(status) {
@@ -297,6 +308,7 @@ function bindModelSettings(status) {
     else select.add(new Option(t(synced ? "无可用模型" : "测试连接以获取模型"), ""));
     select.disabled = !options.length;
     select.onchange = async () => {
+      $.modelFeedback.textContent = "";
       select.disabled = true;
       const currentModels = state.models;
       try {
@@ -313,7 +325,7 @@ function bindModelSettings(status) {
       } catch {
         if (currentModels !== state.models) return;
         select.value = state.models[role];
-        notice(t("模型选择未保存。"));
+        $.modelFeedback.textContent = t("模型选择未保存。");
       } finally {
         if (currentModels === state.models) select.disabled = false;
       }
@@ -322,6 +334,9 @@ function bindModelSettings(status) {
 }
 
 async function fetchStatus() {
+  if (state.statusPending) return;
+  state.statusPending = true;
+  $.apiStatus.disabled = true;
   try {
     const response = await fetch("/api/status", { cache: "no-store" });
     if (!response.ok) throw new Error();
@@ -331,6 +346,9 @@ async function fetchStatus() {
       $.appVersion.hidden = false;
     }
     state.fixture = status.fixture;
+    state.serviceError = false;
+    clearNotice();
+    if (status.modelStorageError) notice("无法读取模型设置。请检查本地存储后重启 Sayso。");
     applyCredentialStatus(status);
     if (status.deepseek) deepseek.applyStatus(status.deepseek);
     if (status.desktop) registerDesktopWindow();
@@ -342,9 +360,12 @@ async function fetchStatus() {
     notice("本机服务未连接，请重新打开 Sayso。");
   }
   state.statusLoaded = true;
+  state.statusPending = false;
+  $.apiStatus.disabled = false;
   updateApiStatus();
   updateSettings();
   setMode(state.mode);
+  if (state.serviceError) return;
   await providerSettings.loadDictation();
   void initWindows(state.fixture, handleGlobalHotkey);
 }
@@ -352,7 +373,8 @@ async function fetchStatus() {
 function drawWave(peaks) {
   for (let i = 0; i < bars.length; i++) {
     const value = peaks?.[i] || 0;
-    bars[i].style.setProperty("--amplitude", (2 + 48 * value).toFixed(1) + "px");
+    const height = (2 + 48 * value).toFixed(1) + "px";
+    if (bars[i].style.getPropertyValue("--amplitude") !== height) bars[i].style.setProperty("--amplitude", height);
   }
 }
 
@@ -437,8 +459,8 @@ async function noSpeech(task) {
   toast("未检测到语音");
 }
 
-async function completeDictation(task, focusReady) {
-  const result = await processVoice(task.mode, true);
+async function completeDictation(task, focusReady, audio) {
+  const result = await processVoice(task.mode, true, audio);
   if (result?.code === "no_speech") return noSpeech(task);
   if (!result?.text) throw new Error(result?.error || t("处理失败"));
   if (task.native) {
@@ -478,10 +500,14 @@ async function recordAudio(quickMode = null) {
       const audio = await stopped;
       if (!task) await unmute;
       void unmute.then(() => soundCue(false));
-      setAudio(audio, t("麦克风录音.wav"), "麦克风");
-      if (task) await completeDictation(task, focusReady);
+      // A global dictation should not discard a comparison, reference draft or imported file.
+      const preserve = task?.mode === "dictate" &&
+        (state.reference || state.results || state.audio?.source === "导入文件" || state.voice.ask || state.voice.translate);
+      if (!preserve) setAudio(audio, t("麦克风录音.wav"), "麦克风");
+      if (task) await completeDictation(task, focusReady, audio);
+      if (preserve) restoreAudioView(false);
     } catch (error) {
-      restoreAudioView();
+      restoreAudioView(false);
       if (error.code === "no_speech") await noSpeech(task);
       else await reportCaptureError(task, error.message || "未录到音频，请重试。");
     } finally {
@@ -505,6 +531,8 @@ async function recordAudio(quickMode = null) {
     return;
   }
   const task = quickMode ? { mode: quickMode, id: crypto.randomUUID(), native: false, stopPending: false } : null;
+  const pendingMic = {};
+  state.pendingMic = pendingMic;
   state.captureTask = task;
   clearNotice();
   $.player.pause();
@@ -517,7 +545,7 @@ async function recordAudio(quickMode = null) {
       task.native = await window.pywebview.api.voice_start(task.id, prefs.language,
         document.documentElement.classList.contains("dark"), quickMode === "dictate").catch(() => false);
     }
-    if (task?.cancelled) {
+    if (state.pendingMic !== pendingMic) {
       if (task.native) await window.pywebview.api.voice_cancel(task.id).catch(() => {});
       return;
     }
@@ -525,18 +553,21 @@ async function recordAudio(quickMode = null) {
       const now = performance.now();
       if (state.mode !== "recording" || now - drawnAt < 58) return;
       drawnAt = now;
-      history.shift();
-      history.push(Math.min(1, level * 2.6));
-      drawWave(history);
+      if (!$.audioPanel.hidden && !document.hidden) {
+        history.shift();
+        history.push(Math.min(1, level * 2.6));
+        drawWave(history);
+      }
       if (task?.native && !sendingLevel) {
         sendingLevel = true;
         window.pywebview.api.voice_level(task.id, level).catch(() => {}).finally(() => { sendingLevel = false; });
       }
-    }, prefs.microphone);
-    if (task?.cancelled) {
+    }, prefs.microphone, { compactTransfer: quickMode === "dictate" && state.dictationProvider === "deepseek" });
+    if (state.pendingMic !== pendingMic) {
       recorder.cancel();
       return;
     }
+    state.pendingMic = null;
     state.recorder = recorder;
     soundCue(true);
     state.nativeMute = muteForRecording(true);
@@ -554,29 +585,40 @@ async function recordAudio(quickMode = null) {
     drawWave();
     state.recordedAt = performance.now();
     setMode("recording");
+    // MediaRecorder may finish before the next hotkey (disconnect, device
+    // error, or the five-minute limit). Join the same stop/cleanup path once.
+    const finalize = () => {
+      if (state.recorder === recorder && state.mode === "recording") void recordAudio();
+    };
+    recorder.finished.then(finalize, finalize);
     if (task?.native) await window.pywebview.api.voice_recording(task.id).catch(() => {});
-    if (state.mode !== "recording" || (task && state.captureTask !== task)) return;
+    if (state.recorder !== recorder || state.mode !== "recording") return;
     if (task?.stopPending) { void recordAudio(); return; }
     state.recordTimer = setInterval(() => {
       const elapsed = (performance.now() - state.recordedAt) / 1000;
       $.currentTime.textContent = secondsLabel(elapsed);
-      if (elapsed >= MAX_RECORD_SECONDS) void recordAudio();
-    }, 150);
+      if (elapsed >= MAX_RECORD_SECONDS) finalize();
+    }, 250);
   } catch (error) {
-    if (task?.cancelled) return;
+    if (pendingMic.cancelled) return;
+    state.pendingMic = null;
+    state.recorder?.cancel();
+    state.recorder = null;
+    if (await state.nativeMute) await muteForRecording(false);
+    state.nativeMute = Promise.resolve(false);
     state.captureTask = null;
     restoreAudioView();
     await reportCaptureError(task, error.message || "无法打开麦克风。");
   }
 }
 
-window.cancelDesktopDictation = async token => {
+async function cancelRecording() {
   const task = state.captureTask;
-  if (!task || task.id !== token) return;
   if (state.mode === "requesting") {
-    task.cancelled = true;
+    if (state.pendingMic) state.pendingMic.cancelled = true;
+    state.pendingMic = null;
     state.captureTask = null;
-    if (task.native) void window.pywebview.api.voice_cancel(token).catch(() => {});
+    if (task?.native) void window.pywebview.api.voice_cancel(task.id).catch(() => {});
     restoreAudioView();
     return;
   }
@@ -586,14 +628,26 @@ window.cancelDesktopDictation = async token => {
   try {
     state.recorder.cancel();
     state.recorder = null;
-    if (task.native) await window.pywebview.api.voice_cancel(token).catch(() => {});
+    if (task?.native) await window.pywebview.api.voice_cancel(task.id).catch(() => {});
   } finally {
     if (await state.nativeMute) await muteForRecording(false);
     state.nativeMute = Promise.resolve(false);
     state.captureTask = null;
     restoreAudioView();
   }
+}
+
+window.cancelDesktopDictation = token => {
+  if (state.captureTask?.id === token && state.captureTask) return cancelRecording();
 };
+
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || event.isComposing || document.querySelector("dialog[open]")) return;
+  if (state.mode === "recording" || state.mode === "requesting") {
+    event.preventDefault();
+    void cancelRecording();
+  }
+});
 
 window.stopDesktopDictation = token => {
   if (state.captureTask?.id !== token) return;
@@ -601,7 +655,7 @@ window.stopDesktopDictation = token => {
   else if (state.mode === "requesting") state.captureTask.stopPending = true;
 };
 
-function restoreAudioView() {
+function restoreAudioView(idle = true) {
   const previous = state.audio;
   $.audioName.textContent = previous?.name || t("未载入音频");
   $.audioInfo.textContent = previous ? previous.format.toUpperCase() + " / " + t(previous.source) : t("拖入音频文件，或直接录音");
@@ -610,7 +664,7 @@ function restoreAudioView() {
   $.duration.textContent = secondsLabel(previous?.duration);
   if (!previous) drawWave();
   updatePlayback();
-  setMode("idle");
+  if (idle) setMode("idle");
 }
 
 function tokens(text) {
@@ -622,7 +676,19 @@ function changes(original, edited) {
   const after = tokens(edited);
   const n = before.length;
   const m = after.length;
-  if (n * m > 1_500_000) return null;
+  if (n * m > 1_500_000) {
+    // Common in long dictations with a few corrections. Avoid the quadratic
+    // matrix by taking the unchanged edges out of the comparison first.
+    let left = 0, right = 0;
+    while (left < Math.min(n, m) && before[left] === after[left]) left++;
+    while (left + right < Math.min(n, m) && before[n - right - 1] === after[m - right - 1]) right++;
+    if (left + right === 0) return null;
+    const middle = changes(before.slice(left, n - right).join(""), after.slice(left, m - right).join(""));
+    if (!middle) return null;
+    middle.output.unshift([after.slice(0, left).join(""), false]);
+    middle.output.push([after.slice(m - right).join(""), false]);
+    return middle;
+  }
   const width = m + 1;
   const scores = new Uint16Array((n + 1) * width);
   for (let i = n - 1; i >= 0; i--) {
@@ -660,15 +726,22 @@ function renderChanged(panel, base, text) {
   panel.removed.hidden = true;
   if (!$.showChanges.checked || !base || !text || base === text) return;
   const delta = changes(base, text);
-  if (!delta) return;
+  if (!delta) {
+    panel.removed.textContent = t("差异过多，已显示完整原文。");
+    panel.removed.hidden = false;
+    return;
+  }
   const fragment = document.createDocumentFragment();
   let content = "";
   let mode = false;
   function flush() {
-    if (mode) {
+    if (mode && content.trim()) {
+      // Keep the original spaces, without loose highlight slivers at a line break.
+      const value = content.trim();
+      const start = content.indexOf(value);
       const mark = document.createElement("mark");
-      mark.textContent = content;
-      fragment.append(mark);
+      mark.textContent = value;
+      fragment.append(content.slice(0, start), mark, content.slice(start + value.length));
     } else if (content) {
       fragment.append(content);
     }
@@ -706,6 +779,7 @@ function renderResults() {
     const currentModel = route === "deepseek" ? $.deepseekModel.value : state.models?.[route];
     const model = resultSet.models?.[route] || currentModel;
     if (model || state.models) panel.model.textContent = model || t("无可用模型");
+    panel.model.title = panel.model.textContent;
     const loading = state.mode === "comparing";
     panel.node.dataset.state = loading ? "loading" : result?.error ? "error" : result?.text ? "ready" : "empty";
     panel.text.className = "result-text" + (result?.error ? " error" : result?.text ? "" : " empty");
@@ -771,6 +845,11 @@ async function compare() {
   }
   const vocabulary = requestVocabulary($.vocabulary.value);
   if (vocabulary === null) return;
+  // setAudio and a change of comparison mode both invalidate the old result.
+  const expected = three ? threeWayRoutes : standardRoutes;
+  const previous = state.compareThree === three && expected.some(route => state.results?.[route]?.text)
+    ? state.results : null;
+  const highlighted = $.showChanges.checked;
   setMode("comparing");
   resetComparison();
   state.compareThree = three;
@@ -797,15 +876,21 @@ async function compare() {
     if (result.deepseekCredentials && deepseekRevision === deepseek.revision && !deepseek.busy) {
       deepseek.applyStatus(result.deepseekCredentials);
     }
-    state.results = result;
-    const expected = three ? threeWayRoutes : standardRoutes;
     const completed = expected.filter(route => result[route]?.text).length;
+    if (!completed && previous) {
+      throw new Error(expected.map(route => result[route]?.error).find(Boolean) || t("对照失败，请重试。"));
+    }
+    state.results = result;
     if (completed) void refreshUsage();
     finishStatus(completed === expected.length ? (state.fixture ? "演示结果" : "已完成") :
       completed ? "部分完成" : "对照失败", completed === 0);
   } catch (error) {
     notice(error instanceof TypeError ? "本机服务连接中断，请重试。" : (error.message || "对照失败，请重试。"));
-    finishStatus("对照失败", true);
+    if (previous) {
+      state.results = previous;
+      $.showChanges.checked = highlighted;
+    }
+    finishStatus(previous ? "失败，已保留上次结果" : "对照失败", true);
   } finally {
     setMode("idle");
     renderResults();
@@ -820,8 +905,10 @@ function renderVoice() {
   $.voiceTitle.textContent = t(answer ? "回答结果" : "翻译结果");
   $.voiceRoute.textContent = t(answer ? "回答" : "翻译");
   if (state.models) $.voiceRoute.nextElementSibling.textContent = [state.models.raw, current?.model || state.models[mode]].filter(Boolean).join(" + ") || t("无可用模型");
+  $.voiceRoute.nextElementSibling.title = $.voiceRoute.nextElementSibling.textContent;
   $.voiceStatus.hidden = !current?.text;
-  $.voiceStatus.textContent = t(state.fixture ? "演示结果" : "已完成");
+  $.voiceStatus.textContent = t(current?.retained ? "失败，已保留上次结果" : state.fixture ? "演示结果" : "已完成");
+  $.voiceStatus.dataset.tone = current?.retained ? "error" : "ready";
   $.voiceText.textContent = t(current?.error || (current?.loading ? "处理中…" : "等待处理"));
   if (current?.text) $.voiceText.textContent = current.text;
   $.voiceText.className = "result-text" + (current?.error ? " error" : current?.text ? "" : " empty");
@@ -853,7 +940,10 @@ function switchWorkspace(mode) {
   $.comparisonSetup.hidden = mode !== "dictate";
   setMode(state.mode);
   renderVoice();
-  if (usage) void refreshUsage();
+  if (usage) {
+    renderUsage();
+    void refreshUsage();
+  }
   if (showDictionary) dictionary.render();
 }
 
@@ -916,7 +1006,9 @@ async function handleGlobalHotkey(mode, anchor, alreadyReleased = false) {
   api?.hide_reply_modes().catch(() => {});
   if (mode === "context") {
     if (state.mode === "idle" && Array.isArray(anchor)) {
-      api?.context_reply(anchor[0], prefs.contextMethod, ...anchor.slice(1)).catch(() => notice(t("无法打开上下文识别窗口")));
+      api?.context_reply(anchor[0], prefs.contextMethod, anchor[1] ?? null, anchor[2] ?? null,
+        prefs.language, document.documentElement.classList.contains("dark"))
+        .catch(() => notice(t("无法打开上下文识别窗口")));
     }
     return;
   }
@@ -936,9 +1028,12 @@ async function handleGlobalHotkey(mode, anchor, alreadyReleased = false) {
   }
 }
 
-async function processVoice(mode, quick = false) {
+async function processVoice(mode, quick = false, audio = state.audio) {
   const vocabulary = requestVocabulary(quick ? "" : $.vocabulary.value);
   if (vocabulary === null) return;
+  const target = mode === "translate" ? selectedTarget() : "";
+  const previous = !quick && state.voice[mode]?.target === target ? state.voice[mode] : null;
+  let outcome;
   setMode("comparing");
   state.voice[mode] = { loading: true };
   renderVoice();
@@ -947,33 +1042,44 @@ async function processVoice(mode, quick = false) {
   try {
     const payload = {
       ...(mode === "dictate" ? { polish: prefs.polish } : {}),
-      audio: await fileToBase64(state.audio.blob),
-      format: state.audio.format,
-      duration: state.audio.duration,
+      duration: audio.duration,
       mode,
-      target: mode === "translate" ? selectedTarget() : "",
+      target,
       variant: prefs.variant,
       vocabulary
     };
-    const response = await fetch("/api/voice", {
+    const submit = async input => fetch("/api/voice", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
+      body: JSON.stringify({ ...payload, audio: await fileToBase64(input.blob), format: input.format })
     });
+    const compact = quick && mode === "dictate" && state.dictationProvider === "deepseek" && audio.transcription;
+    let response = await submit(compact || audio);
+    // The provider can change while the microphone is running. A local 415 means
+    // the server rejected the compressed format before contacting either API.
+    if (compact && response.status === 415) response = await submit(audio);
     const result = await response.json();
     applyAudioCredentialStatus(result, credentialRevision);
     if (result.deepseekCredentials && deepseekRevision === deepseek.revision && !deepseek.busy) {
       deepseek.applyStatus(result.deepseekCredentials);
     }
-    state.voice[mode] = response.ok ? result : { error: result.error || t("处理失败") };
-    if (state.voice[mode].text) void refreshUsage();
+    outcome = response.ok && result.text ? { ...result, target } :
+      { code: result.code, error: result.error || t("处理失败") };
+    if (outcome.text) void refreshUsage();
   } catch {
-    state.voice[mode] = { error: t("处理失败") };
+    outcome = { error: t("本机服务连接中断，请重试。") };
   } finally {
+    if (previous?.text && outcome?.error) {
+      state.voice[mode] = { ...previous, retained: true };
+      notice(outcome.error);
+    } else {
+      state.voice[mode] = outcome;
+    }
     if (!quick) setMode("idle");
     renderVoice();
   }
-  return state.voice[mode];
+  // Only this request can supply text to a global shortcut.
+  return outcome;
 }
 
 function formatElapsed(ms) {
@@ -985,14 +1091,29 @@ for (const button of document.querySelectorAll("[data-mode]")) {
 }
 
 $.openSettings.addEventListener("click", () => openSettings(false));
-$.apiStatus.addEventListener("click", () => openSettings(true));
+$.editShortcuts.addEventListener("click", () => {
+  openPreferenceTab("shortcuts");
+  openSettings(false);
+});
+$.apiStatus.addEventListener("click", () => {
+  if (state.serviceError) { void fetchStatus(); void refreshUsage(); return; }
+  const missingDeepSeek = state.hasKey && state.dictationProvider === "deepseek" && !deepseek.status.keyVerified;
+  openSettings(missingDeepSeek ? "deepseek" : true);
+});
+window.addEventListener("sayso-storage-error", () => {
+  const message = t("本地设置未保存，请检查可用空间。");
+  if ($.settings.open) $.settingsFeedback.textContent = message;
+  else notice(message);
+});
 for (const button of document.querySelectorAll("[data-close]")) {
   button.addEventListener("click", () => byId(button.dataset.close).close());
 }
 document.querySelectorAll('[name="theme"]').forEach(radio => {
   radio.addEventListener("change", () => {
-    theme = radio.value;
-    try { localStorage.setItem("shenggao-theme", theme); } catch {}
+    try {
+      localStorage.setItem("shenggao-theme", radio.value);
+      theme = radio.value;
+    } catch { window.dispatchEvent(new Event("sayso-storage-error")); }
     applyTheme();
   });
 });
@@ -1004,8 +1125,10 @@ $.apiKey.addEventListener("input", () => {
 });
 $.testConnection.addEventListener("click", testConnection);
 $.comparisonMode.addEventListener("change", () => {
-  prefs.comparisonMode = $.comparisonMode.value;
-  remember();
+  if (!savePreferences({comparisonMode: $.comparisonMode.value})) {
+    syncComparisonMode();
+    return;
+  }
   resetComparison();
 });
 $.settingsForm.addEventListener("submit", async event => {
@@ -1031,14 +1154,35 @@ $.settings.addEventListener("close", () => {
   if ($.settings.open) return;
   cancelKeyTest();
   $.apiKey.value = "";
+  $.settingsFeedback.textContent = "";
+  $.modelFeedback.textContent = "";
   deepseek.close();
   updateApiStatus();
   updateSettings();
 });
-$.clearKey.addEventListener("click", () => {
-  cancelKeyTest();
-  void writeCredential({ action: "clear" });
-});
+function bindClearKey(button, clear) {
+  let timeout;
+  const reset = () => {
+    clearTimeout(timeout);
+    timeout = null;
+    button.textContent = t("清除密钥");
+    button.removeAttribute("data-confirm");
+  };
+  button.addEventListener("click", () => {
+    if (timeout) {
+      reset();
+      void clear();
+      return;
+    }
+    button.dataset.confirm = "true";
+    button.textContent = t("确认清除");
+    timeout = setTimeout(reset, 4500);
+  });
+  button.addEventListener("blur", reset);
+  $.settings.addEventListener("close", reset);
+}
+bindClearKey($.clearKey, () => { cancelKeyTest(); return writeCredential({action: "clear"}); });
+bindClearKey($.deepseekClear, () => deepseek.clear());
 $.openReference.addEventListener("click", () => {
   $.referenceText.value = state.reference;
   $.clearReference.hidden = !state.reference;
@@ -1067,11 +1211,22 @@ $.clearAudio.addEventListener("click", () => {
   clearNotice();
   setAudio(null);
 });
-$.record.addEventListener("click", () => void recordAudio(state.workspace === "usage" ? "dictate" : null));
-$.quickCopy.addEventListener("click", async () => {
-  if (await copyResult($.quickText.value)) $.quickResult.close();
+$.record.addEventListener("click", () => {
+  if (state.mode === "requesting") void cancelRecording();
+  else void recordAudio(state.workspace === "usage" ? "dictate" : null);
 });
-$.quickResult.addEventListener("close", () => { $.quickText.value = ""; });
+$.quickCopy.addEventListener("click", async () => {
+  $.quickCopy.disabled = true;
+  try {
+    if (await copyResult($.quickText.value, $.quickResult)) $.quickResult.close();
+  } finally {
+    $.quickCopy.disabled = false;
+  }
+});
+$.quickResult.addEventListener("close", () => {
+  $.quickText.value = "";
+  $.quickFeedback.textContent = "";
+});
 $.play.addEventListener("click", async () => {
   try {
     if ($.player.paused) {
@@ -1109,13 +1264,15 @@ $.compare.addEventListener("click", () => void compare());
 $.dismissNotice.addEventListener("click", clearNotice);
 $.showChanges.addEventListener("change", renderResults);
 
-function copyWithSelection(text) {
+function copyWithSelection(text, parent) {
   const textarea = document.createElement("textarea");
   const previousFocus = document.activeElement;
   textarea.className = "clipboard-helper";
   textarea.readOnly = true;
   textarea.value = text;
-  document.body.append(textarea);
+  // Content outside an open modal is inert and cannot hold the copy selection.
+  parent.append(textarea);
+  textarea.focus({ preventScroll: true });
   textarea.select();
   try {
     return document.execCommand("copy");
@@ -1123,17 +1280,24 @@ function copyWithSelection(text) {
     return false;
   } finally {
     textarea.remove();
-    previousFocus.focus({ preventScroll: true });
+    previousFocus?.focus({ preventScroll: true });
   }
 }
 
-async function copyResult(text) {
+async function copyResult(text, dialog = null) {
   if (!text) return;
   try {
     await navigator.clipboard.writeText(text);
   } catch {
-    if (!copyWithSelection(text)) {
-      notice("无法写入剪贴板，请选中文字复制。");
+    if (dialog && !dialog.open) return false;
+    if (!copyWithSelection(text, dialog || document.body)) {
+      if (dialog) {
+        $.quickFeedback.textContent = t("复制失败，按 Ctrl+C 复制。");
+        $.quickText.focus();
+        $.quickText.select();
+      } else {
+        notice("无法写入剪贴板，请选中文字复制。");
+      }
       return false;
     }
   }
@@ -1165,11 +1329,14 @@ document.addEventListener("dragleave", event => {
   if (!dragDepth) $.audioPanel.classList.remove("is-dragging");
 });
 document.addEventListener("drop", event => {
-  if (!event.dataTransfer?.files.length) return;
+  if (!event.dataTransfer?.files.length) {
+    if (!event.target.closest("input, textarea")) event.preventDefault();
+    return;
+  }
   event.preventDefault();
   dragDepth = 0;
   $.audioPanel.classList.remove("is-dragging");
-  if (state.mode === "idle" && event.dataTransfer.files[0]) {
+  if (state.mode === "idle" && !document.querySelector("dialog[open]") && event.dataTransfer.files[0]) {
     if (state.workspace === "usage" || state.workspace === "dictionary") switchWorkspace("dictate");
     void loadAudio(event.dataTransfer.files[0]);
   }
@@ -1193,7 +1360,10 @@ function registerDesktopWindow() {
 window.addEventListener("pagehide", () => {
   if (state.desktopWindowId) desktopActivity(false, true);
   clearInterval(state.recordTimer);
+  if (state.pendingMic) state.pendingMic.cancelled = true;
+  state.pendingMic = null;
   state.recorder?.cancel();
+  state.recorder = null;
   if (state.captureTask?.native) void window.pywebview.api.voice_cancel(state.captureTask.id).catch(() => {});
   releaseNativeAudio();
   cancelKeyTest();
@@ -1211,13 +1381,13 @@ const providerSettings = initPreferences($, () => {
   updateApiStatus();
   switchWorkspace(state.workspace);
   renderResults();
-  renderUsage();
   if ($.settings.open) updateSettings();
 }, (provider, role) => provider === "deepseek" ? { models: deepseek.status.models, synced: true } : {
   models: state.openaiModelCatalog.choices[role] || [],
   synced: state.openaiModelCatalog.synced
 }, settings => {
   state.dictationProvider = settings.provider;
+  updateApiStatus();
   if (settings.provider === "openai" && state.models && state.models.direct !== settings.model) {
     state.models.direct = settings.model;
     $["model-direct"].value = settings.model;

@@ -5,6 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -12,7 +13,6 @@ using System.Windows.Forms;
 using Windows.Globalization;
 using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
-using Windows.Storage.Streams;
 
 internal class ChatContext {
     [DllImport("user32")] static extern bool SetProcessDpiAwarenessContext(IntPtr mode);
@@ -85,8 +85,13 @@ internal class ChatContext {
     }
     static Bitmap Capture(Rectangle r){
         var image=new Bitmap(r.Width,r.Height,PixelFormat.Format32bppArgb);
-        using(var g=Graphics.FromImage(image)) g.CopyFromScreen(r.Location,Point.Empty,r.Size);
-        return image;
+        try {
+            using(var g=Graphics.FromImage(image)) g.CopyFromScreen(r.Location,Point.Empty,r.Size);
+            return image;
+        } catch {
+            image.Dispose();
+            throw;
+        }
     }
     internal static async Task<List<Block>> Read(Bitmap source){
         double scale=Math.Min(2.0,(double)OcrEngine.MaxImageDimension/Math.Max(source.Width,source.Height));
@@ -100,29 +105,34 @@ internal class ChatContext {
             return rows;
         }
     }
+    // Wrap the BGRA bytes for WinRT instead of duplicating the full image in a DataWriter.
+    static SoftwareBitmap ForRecognition(Bitmap img){
+        int stride=checked(img.Width*4);
+        byte[] bytes=new byte[checked(stride*img.Height)];
+        var pixels=img.LockBits(new Rectangle(Point.Empty,img.Size),ImageLockMode.ReadOnly,PixelFormat.Format32bppArgb);
+        try {
+            if(pixels.Stride==stride) Marshal.Copy(pixels.Scan0,bytes,0,bytes.Length);
+            else for(int y=0;y<img.Height;y++)
+                Marshal.Copy(IntPtr.Add(pixels.Scan0,y*pixels.Stride),bytes,y*stride,stride);
+        } finally { img.UnlockBits(pixels); }
+        return SoftwareBitmap.CreateCopyFromBuffer(bytes.AsBuffer(),BitmapPixelFormat.Bgra8,img.Width,img.Height,BitmapAlphaMode.Ignore);
+    }
     static async Task<List<Block>> ReadScaled(Bitmap img){
         var engine=OcrEngine.TryCreateFromLanguage(new Language("zh-Hans")) ?? OcrEngine.TryCreateFromUserProfileLanguages();
-        if(engine==null) throw new Exception("请在 Windows 的语言设置中安装中文文字识别。");
-        var pixels=img.LockBits(new Rectangle(Point.Empty,img.Size),ImageLockMode.ReadOnly,PixelFormat.Format32bppArgb);
-        byte[] bytes=new byte[img.Width*img.Height*4];
-        try {for(int y=0;y<img.Height;y++) Marshal.Copy(IntPtr.Add(pixels.Scan0,y*pixels.Stride),bytes,y*img.Width*4,img.Width*4);}
-        finally {img.UnlockBits(pixels);}
+        if(engine==null) throw new InvalidOperationException(L("请在 Windows 的语言设置中安装中文文字识别。","Install OCR in Windows language settings."));
         var rows=new List<Block>();
-        using(var w=new DataWriter()){
-            w.WriteBytes(bytes);
-            using(var bitmap=SoftwareBitmap.CreateCopyFromBuffer(w.DetachBuffer(),BitmapPixelFormat.Bgra8,img.Width,img.Height,BitmapAlphaMode.Ignore)){
-                var result=await engine.RecognizeAsync(bitmap);
-                foreach(var line in result.Lines){
-                    Block row=null;
-                    foreach(var word in line.Words){
-                        var r=word.BoundingRect;
-                        var box=Rectangle.FromLTRB((int)r.X,(int)r.Y,(int)Math.Ceiling(r.X+r.Width),(int)Math.Ceiling(r.Y+r.Height));
-                        if(row==null || box.Left-row.Box.Right>Math.Max(44,box.Height*1.7)){
-                            row=new Block{Box=box,Text=word.Text}; rows.Add(row);
-                        }else{
-                            bool space=Regex.IsMatch(row.Text,@"[A-Za-z0-9]$") && Regex.IsMatch(word.Text,@"^[A-Za-z0-9]");
-                            row.Text+=(space?" ":"")+word.Text;row.Box=Rectangle.Union(row.Box,box);
-                        }
+        using(var bitmap=ForRecognition(img)){
+            var result=await engine.RecognizeAsync(bitmap);
+            foreach(var line in result.Lines){
+                Block row=null;
+                foreach(var word in line.Words){
+                    var r=word.BoundingRect;
+                    var box=Rectangle.FromLTRB((int)r.X,(int)r.Y,(int)Math.Ceiling(r.X+r.Width),(int)Math.Ceiling(r.Y+r.Height));
+                    if(row==null || box.Left-row.Box.Right>Math.Max(44,box.Height*1.7)){
+                        row=new Block{Box=box,Text=word.Text}; rows.Add(row);
+                    }else{
+                        bool space=Regex.IsMatch(row.Text,@"[A-Za-z0-9]$") && Regex.IsMatch(word.Text,@"^[A-Za-z0-9]");
+                        row.Text+=(space?" ":"")+word.Text;row.Box=Rectangle.Union(row.Box,box);
                     }
                 }
             }
@@ -285,19 +295,100 @@ internal class ChatContext {
             base.WndProc(ref m);
         }
     }
-    static Form Panel(Rectangle area,Rectangle screen,string original,Shenggao.Native.FocusedInput initialTarget,out TextBox reply){
-        var f=new ReplyPanel{Text="Sayso 上下文回复",StartPosition=FormStartPosition.Manual,TopMost=true,ShowInTaskbar=false,FormBorderStyle=FormBorderStyle.FixedToolWindow,
-            Font=new Font("Microsoft YaHei UI",10),ClientSize=new Size(Math.Min(352,screen.Width-16),286),BackColor=Color.White};
-        int x=area.Right+8;if(x+f.Width>screen.Right)x=area.Left-f.Width-8;
-        f.Location=new Point(Math.Max(screen.Left,Math.Min(x,screen.Right-f.Width)),Math.Max(screen.Top,Math.Min(area.Top,screen.Bottom-f.Height)));
-        f.Controls.Add(new Label{Text="识别原文",AutoSize=true,Location=new Point(12,12)});
-        f.Controls.Add(new TextBox{Text=original,ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,Bounds=new Rectangle(12,37,f.ClientSize.Width-24,76)});
-        f.Controls.Add(new Label{Text="回复草稿",AutoSize=true,Location=new Point(12,126)});
-        var box=new TextBox{ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,Bounds=new Rectangle(12,152,f.ClientSize.Width-24,76)};f.Controls.Add(box);reply=box;
-        var copy=new Shenggao.Native.ResultAction{Text="复制回复",Enabled=false,Bounds=new Rectangle(f.ClientSize.Width-108,242,96,32)};f.Controls.Add(copy);
-        var use=new Shenggao.Native.ResultAction{Text="使用",Enabled=false,Bounds=new Rectangle(copy.Left-80,242,72,32)};
+    [DllImport("user32")] static extern uint GetDpiForWindow(IntPtr window);
+    [DllImport("dwmapi")] static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+    static bool english, dark;
+    static string L(string zh, string en) { return english ? en : zh; }
+    static Color Tone(int light, int night) { return Color.FromArgb((dark ? night : light) | unchecked((int)0xff000000)); }
+
+    static void RoundControl(Control control, int radius) {
+        if(SystemInformation.HighContrast)return;
+        int d=Math.Min(radius*2, Math.Min(control.Width, control.Height));
+        if(d<2)return;
+        using(var edge=new GraphicsPath()) {
+            edge.AddArc(0,0,d,d,180,90);
+            edge.AddArc(control.Width-d,0,d,d,270,90);
+            edge.AddArc(control.Width-d,control.Height-d,d,d,0,90);
+            edge.AddArc(0,control.Height-d,d,d,90,90);
+            edge.CloseFigure();
+            control.Region=new Region(edge);
+        }
+    }
+
+    static TextBox TextArea(Form host, string title, string value, int y, int height, Func<int,int> px) {
+        var label = new Label { Text=title, AutoSize=true, Location=new Point(px(14), y) };
+        var field = new System.Windows.Forms.Panel {
+            Bounds=new Rectangle(px(16), y+px(25), host.ClientSize.Width-px(32), height),
+            BackColor=SystemInformation.HighContrast ? SystemColors.Window : Tone(0xf0f0f0,0x191919),
+            Padding=new Padding(px(10), px(8), px(6), px(8))
+        };
+        var input = new TextBox {
+            Text=value, AccessibleName=title, ReadOnly=true, Multiline=true, WordWrap=true,
+            BorderStyle=BorderStyle.None, Dock=DockStyle.Fill, ScrollBars=ScrollBars.None,
+            BackColor=field.BackColor, ForeColor=host.ForeColor, HideSelection=true
+        };
+        field.Controls.Add(input);
+        host.Controls.Add(label);
+        host.Controls.Add(field);
+        RoundControl(field,px(8));
+        Action measure=()=>{
+            var available=new Size(Math.Max(1,field.Width-field.Padding.Horizontal-px(4)),int.MaxValue);
+            var used=TextRenderer.MeasureText(input.Text+" ",input.Font,available,
+                TextFormatFlags.NoPrefix|TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl);
+            input.ScrollBars=used.Height>field.Height-field.Padding.Vertical ? ScrollBars.Vertical : ScrollBars.None;
+        };
+        input.TextChanged+=(s,e)=>measure();
+        measure();
+        return input;
+    }
+
+    static Button ActionButton(string label, Rectangle bounds, bool primary) {
+        var button = new Shenggao.Native.ResultAction {
+            Text=label, AccessibleName=label, Enabled=false, Bounds=bounds, FlatStyle=FlatStyle.Flat,
+            BackColor=primary ? Tone(0x202020,0xeeeeee) : Tone(0xf0f0f0,0x303030),
+            ForeColor=primary ? Tone(0xffffff,0x111111) : Tone(0x202020,0xeeeeee)
+        };
+        button.FlatAppearance.BorderSize=0;
+        if (SystemInformation.HighContrast) button.FlatStyle=FlatStyle.System;
+        else RoundControl(button,bounds.Height/4);
+        return button;
+    }
+
+    static Form Panel(Rectangle area, Rectangle screen, string original, Shenggao.Native.FocusedInput initialTarget,
+                      uint dpi, out TextBox reply) {
+        double scale = dpi >= 96 && dpi <= 768 ? dpi/96.0 : 1.0;
+        Func<int,int> px = n => (int)Math.Round(n*scale);
+        var f = new ReplyPanel {
+            Text=L("Sayso 上下文回复","Sayso context reply"), StartPosition=FormStartPosition.Manual,
+            TopMost=true, ShowInTaskbar=false, FormBorderStyle=FormBorderStyle.FixedToolWindow,
+            AutoScaleMode=AutoScaleMode.None, Location=screen.Location,
+            Font=new Font("Microsoft YaHei UI",px(14),FontStyle.Regular,GraphicsUnit.Pixel),
+            BackColor=SystemInformation.HighContrast ? SystemColors.Window : Tone(0xffffff,0x222222),
+            ForeColor=SystemInformation.HighContrast ? SystemColors.WindowText : Tone(0x202020,0xeeeeee)
+        };
+        f.ClientSize=new Size(Math.Min(px(388), screen.Width-px(20)),Math.Min(px(340),screen.Height-px(56)));
+        int x=area.Right+px(8);
+        if(x+f.Width>screen.Right)x=area.Left-f.Width-px(8);
+        f.Location=new Point(Math.Max(screen.Left,Math.Min(x,screen.Right-f.Width)),
+                             Math.Max(screen.Top,Math.Min(area.Top,screen.Bottom-f.Height)));
+        if (dark && !SystemInformation.HighContrast) {
+            int enabled=1;
+            DwmSetWindowAttribute(f.Handle,20,ref enabled,sizeof(int));
+        }
+        int textHeight=Math.Max(px(24),(f.ClientSize.Height-px(146))/2);
+        TextArea(f,L("识别原文","Original"),original,px(14),textHeight,px);
+        var box=TextArea(f,L("回复草稿","Reply"),"",px(52)+textHeight,textHeight,px);
+        reply=box;
+        int bottom=f.ClientSize.Height-px(50);
+        var copy=ActionButton(L("复制回复","Copy reply"),
+            new Rectangle(f.ClientSize.Width-px(114),bottom,px(98),px(34)),false);
+        var use=ActionButton(L("使用","Insert"),new Rectangle(copy.Left-px(80),bottom,px(72),px(34)),true);
         f.Controls.Add(use);
-        var status=new Label{AutoEllipsis=true,Bounds=new Rectangle(12,249,Math.Max(0,use.Left-18),24)};
+        f.Controls.Add(copy);
+        var status=new Label {
+            AutoEllipsis=true, TextAlign=ContentAlignment.MiddleLeft, AccessibleRole=AccessibleRole.StatusBar,
+            Bounds=new Rectangle(px(14),bottom,Math.Max(0,use.Left-px(22)),px(34))
+        };
         f.Controls.Add(status);
         string ready=null;
         box.Tag=(Action<string>)(text=>{ready=text;copy.Enabled=true;use.Enabled=true;});
@@ -311,10 +402,15 @@ internal class ChatContext {
             if(target==null && beforeClick!=null && beforeClick.RestoreAfterPasteClick(f.Handle))
                 target=beforeClick;
             if(target!=null && target.InsertReply(ready)){f.Close();return;}
-            status.Text="请先定位输入光标";
+            status.Text=L("请先定位输入光标","Click a text field first");
         };
-        copy.Click+=(s,e)=>{try{Clipboard.SetText(ready);copy.Text="已复制";}catch(ExternalException){copy.Text="重试";}};
-        f.KeyPreview=true;f.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Escape)f.Close();};return f;
+        copy.Click+=(s,e)=>{
+            try { Clipboard.SetText(ready); copy.Text=L("已复制","Copied"); }
+            catch(ExternalException) { copy.Text=L("重试","Retry"); }
+        };
+        f.KeyPreview=true;
+        f.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Escape)f.Close();};
+        return f;
     }
     [STAThread] static void Main(string[] args){
         SetProcessDpiAwarenessContext(new IntPtr(-4));Application.EnableVisualStyles();
@@ -325,20 +421,28 @@ internal class ChatContext {
                 var blocks=Read(im).GetAwaiter().GetResult();foreach(var b in blocks) Console.WriteLine(b.Text+" "+b.Box);var sample=Select(blocks,new Point(65,110),600);
                 Console.WriteLine(sample==null?"":sample.Text); Environment.ExitCode=sample!=null && sample.Text.Contains("开会") && !sample.Text.Contains("另外") && Select(blocks,new Point(400,190),600)!=sample?0:1;return;}
         }
-        if(args.Length<1)return;
+        english=args.Contains("--en");
+        dark=args.Contains("--dark");
+        args=args.Where(arg=>arg!="--en" && arg!="--dark").ToArray();
+        long window;
+        if(args.Length<1 || !long.TryParse(args[0],out window) || window<=0)return;
         var method=args.Length>=2?args[1]:"caret";
-        var hwnd=new IntPtr(long.Parse(args[0]));
+        if(method!="mouse" && method!="window" && method!="caret")return;
+        var hwnd=new IntPtr(window);
         var initialTarget=hwnd==GetForegroundWindow()?Shenggao.Native.FocusedInput.Capture():null;
         Point anchor=Point.Empty;
         Rectangle editor=Rectangle.Empty,area;
         WinRect wr;
         if(method=="mouse"){
-            if(args.Length!=4){MessageBox.Show("未能取得鼠标位置，请重试。","Sayso");return;}
-            anchor=new Point(int.Parse(args[2]),int.Parse(args[3]));
+            int mouseX,mouseY;
+            if(args.Length!=4 || !int.TryParse(args[2],out mouseX) || !int.TryParse(args[3],out mouseY)){
+                MessageBox.Show(L("未能取得鼠标位置，请重试。","Pointer position unavailable. Try again."),"Sayso");return;
+            }
+            anchor=new Point(mouseX,mouseY);
             hwnd=Root(anchor);
         }
         if(hwnd==IntPtr.Zero || (method!="mouse" && hwnd!=GetForegroundWindow()) || !GetWindowRect(hwnd,out wr)){
-            MessageBox.Show("目标窗口已切换，请重试。","Sayso");return;
+            MessageBox.Show(L("目标窗口已切换，请重试。","The active window changed. Try again."),"Sayso");return;
         }
         var bounds=Rectangle.Intersect(SystemInformation.VirtualScreen,Rectangle.FromLTRB(wr.l,wr.t,wr.r,wr.b));
         if(method=="mouse"){
@@ -348,7 +452,7 @@ internal class ChatContext {
             anchor=new Point(bounds.Left+bounds.Width/2,bounds.Top+bounds.Height/2);
         }else{
             if(!GetTextAnchor(hwnd,out anchor,out editor)){
-                MessageBox.Show("请把文字光标放在聊天输入框中。若已在输入框内，此应用可能未向 Windows 提供光标位置。","Sayso");return;
+                MessageBox.Show(L("请把文字光标放在聊天输入框中。若已在输入框内，此应用可能未向 Windows 提供光标位置。","Click in the chat editor first. If the caret is unavailable, use the mouse or window capture mode."),"Sayso");return;
             }
             bounds=Rectangle.Intersect(bounds,Screen.FromPoint(anchor).WorkingArea);
             int bottom=Math.Min(bounds.Bottom,editor.IsEmpty?anchor.Y:Math.Min(editor.Top,anchor.Y));
@@ -361,7 +465,7 @@ internal class ChatContext {
             area=Rectangle.FromLTRB(left,Math.Max(bounds.Top,bottom-560),left+width,bottom);
         }
         var screen=Screen.FromPoint(anchor).WorkingArea;
-        if(area.Width<24 || area.Height<24){MessageBox.Show("可见区域太小，请调整窗口后重试。","Sayso");return;}
+        if(area.Width<24 || area.Height<24){MessageBox.Show(L("可见区域太小，请调整窗口后重试。","Enlarge the window and try again."),"Sayso");return;}
         Block match=null;string message;
         using(var outline=new Outline(area)){
             try{using(var image=Capture(area)){outline.Show();outline.Update();
@@ -369,7 +473,7 @@ internal class ChatContext {
                 while(!rows.GetAwaiter().IsCompleted){Application.DoEvents();System.Threading.Thread.Sleep(12);}
                 var recognized=rows.GetAwaiter().GetResult();
                 // Reject the entire capture if another application covered the source.
-                if(method!="mouse" && hwnd!=GetForegroundWindow())throw new Exception("聊天窗口已切换，请重新识别。");
+                if(method!="mouse" && hwnd!=GetForegroundWindow())throw new InvalidOperationException(L("聊天窗口已切换，请重新识别。","The chat window changed. Try again."));
                 recognized.RemoveAll(b=>Root(new Point(area.Left+b.Box.Left+b.Box.Width/2,area.Top+b.Box.Top+b.Box.Height/2))!=hwnd);
                 if(method=="window"){
                     if(recognized.Count>0)match=new Block{Box=new Rectangle(Point.Empty,area.Size),
@@ -378,18 +482,26 @@ internal class ChatContext {
                     match=Select(recognized,new Point(anchor.X-area.Left,anchor.Y-area.Top),area.Width,method=="mouse");
                     if(match!=null)match.Text=AccessibleText(match,area,hwnd);
                 }
-                message=match!=null?match.Text:method=="mouse"?"鼠标附近没有找到文本块。":method=="window"?"当前窗口没有找到可识别的文字。":"文字光标上方没有找到可识别的消息。";
-            }}catch(Exception ex){message="识别失败。"+ex.Message;}
+                message=match!=null ? match.Text : method=="mouse" ? L("鼠标附近没有找到文本块。","No text near the pointer.") :
+                    method=="window" ? L("当前窗口没有找到可识别的文字。","No readable text in this window.") :
+                    L("文字光标上方没有找到可识别的消息。","No message above the caret.");
+            }}catch(Exception ex){
+                match=null;
+                message=L("识别失败。","Recognition failed. ")+ex.Message;
+            }
             if(match!=null){outline.Selected=Rectangle.Intersect(Rectangle.Inflate(match.Box,4,4),new Rectangle(1,1,area.Width-3,area.Height-3));outline.Invalidate();}
             TextBox reply;
-            using(var panel=Panel(area,screen,message,initialTarget,out reply)){
-                reply.Text=match==null?"未生成回复。":"正在生成…";
+            using(var panel=Panel(area,screen,message,initialTarget,GetDpiForWindow(hwnd),out reply)){
+                reply.Text=match==null?L("未生成回复。","No reply generated."):L("正在生成…","Generating…");
                 if(match!=null){
                     Console.WriteLine(Convert.ToBase64String(Encoding.UTF8.GetBytes(match.Text)));Console.Out.Flush();
-                    panel.Shown+=async(s,e)=>{try{var line=await Task.Run(()=>Console.ReadLine());if(panel.IsDisposed || line==null)return;
+                    panel.Shown+=async(s,e)=>{try{var line=await Task.Run(()=>Console.ReadLine());if(panel.IsDisposed)return;
+                        if(string.IsNullOrEmpty(line) || line.Length<2) {
+                            reply.Text=L("回复生成中断。","Reply interrupted.");return;
+                        }
                         string text=Encoding.UTF8.GetString(Convert.FromBase64String(line.Substring(1)));reply.Text=text;
                         if(line.StartsWith("+"))((Action<string>)reply.Tag)(text);
-                    }catch{if(!panel.IsDisposed)reply.Text="回复生成中断。";}};
+                    }catch{if(!panel.IsDisposed)reply.Text=L("回复生成中断。","Reply interrupted.");}};
                 }
                 Application.Run(panel);
             }

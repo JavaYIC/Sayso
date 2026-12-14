@@ -1,10 +1,10 @@
 """The shared translation key must decide its route before contacting an API."""
 
-from pathlib import Path
 import sys
+import unittest
+from pathlib import Path
 from threading import BoundedSemaphore, Event, RLock, Thread
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "sayso"))
@@ -45,12 +45,19 @@ class SelectionRoutingTests(unittest.TestCase):
                 engine._overlay.Show.assert_not_called()
                 engine._server.translate_selection.assert_not_called()
 
+    def test_failed_focus_probe_never_starts_the_microphone(self):
+        engine = self.engine(Mock(side_effect=OSError("window closed")))
+        self.assertEqual(self.route(engine), "ignored")
+        engine._overlay.Show.assert_not_called()
+        engine._server.translate_selection.assert_not_called()
+
     def test_a_selection_is_consumed_while_api_work_is_pending(self):
         capture = Mock(return_value=SimpleNamespace(Text="selected words", TooLong=False, Bounds=(1, 2)))
         engine = self.engine(capture)
         entered, release, failed = Event(), Event(), Event()
 
-        def translate(_):
+        def translate(_, *, expected_settings):
+            self.assertEqual(expected_settings, {"target": "English"})
             entered.set()
             release.wait(2)
             raise RouteError("temporary failure")
@@ -67,7 +74,7 @@ class SelectionRoutingTests(unittest.TestCase):
             release.set()
             failed.wait(2)
         engine._overlay.Fail.assert_called_once()
-        engine._server.translate_selection.assert_called_once_with("selected words")
+        engine._server.translate_selection.assert_called_once_with("selected words", expected_settings={"target": "English"})
 
     def test_oversized_selection_shows_its_error_without_recording(self):
         engine = self.engine(Mock(return_value=SimpleNamespace(Text="", TooLong=True)))
@@ -79,27 +86,30 @@ class SelectionRoutingTests(unittest.TestCase):
     def test_escape_invalidates_a_pending_capture(self):
         for text in ("", "selected words"):
             with self.subTest(text=text):
-                entered, release = Event(), Event()
-                routed = []
+                self.check_cancelled_capture(text)
 
-                def capture(*_):
-                    entered.set()
-                    release.wait(2)
-                    return SimpleNamespace(Text=text, TooLong=False, Bounds=(1, 2))
+    def check_cancelled_capture(self, text):
+        entered, release = Event(), Event()
+        routed = []
 
-                engine = self.engine(capture)
-                token = engine.begin(112)
-                worker = Thread(target=lambda: routed.append(self.route(engine, token)))
-                worker.start()
-                try:
-                    self.assertTrue(entered.wait(2))
-                    self.assertTrue(engine.hide())
-                finally:
-                    release.set()
-                    worker.join(2)
-                self.assertEqual(routed, ["ignored"])
-                engine._overlay.Show.assert_not_called()
-                engine._server.translate_selection.assert_not_called()
+        def capture(*_):
+            entered.set()
+            release.wait(2)
+            return SimpleNamespace(Text=text, TooLong=False, Bounds=(1, 2))
+
+        engine = self.engine(capture)
+        token = engine.begin(112)
+        worker = Thread(target=lambda: routed.append(self.route(engine, token)))
+        worker.start()
+        try:
+            self.assertTrue(entered.wait(2))
+            self.assertTrue(engine.hide())
+        finally:
+            release.set()
+            worker.join(2)
+        self.assertEqual(routed, ["ignored"])
+        engine._overlay.Show.assert_not_called()
+        engine._server.translate_selection.assert_not_called()
 
 
 if __name__ == "__main__":

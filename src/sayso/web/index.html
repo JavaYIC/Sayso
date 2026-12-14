@@ -13,7 +13,7 @@
 </head>
 <body data-workspace="usage">
   <aside class="sidebar" aria-label="Sayso">
-    <div class="brand"><img class="brand-icon" src="/icons/brand.png" width="32" height="32" alt=""><span class="sidebar-label">Sayso</span></div>
+    <div class="brand"><img class="brand-icon" src="/icons/brand.ico" width="32" height="32" alt=""><span class="sidebar-label">Sayso</span></div>
     <nav class="mode-nav" aria-label="工作模式">
       <button class="button plain" type="button" data-mode="usage" title="首页" aria-label="首页" aria-pressed="true"><span class="icon" data-icon="heatmap"></span><span class="sidebar-label">首页</span></button>
       <button class="button plain" type="button" data-mode="dictate" title="语音对照" aria-label="语音对照" aria-pressed="false"><span class="icon" data-icon="waveform"></span><span class="sidebar-label">语音对照</span></button>
@@ -51,7 +51,46 @@
     <section id="usageSection" class="results-section" aria-labelledby="usageHeadline">
       <h1 id="usageHeadline">把话说到光标上</h1>
       <h2 id="usageStatsHeading">开口以来</h2>
-<div class="usage-cards"><div class="usage-card"><div><strong id="dictChars">—</strong> <b>字</b></div><span>口述字数</span></div><div class="usage-card" title="按每分钟键入 40 字估算"><div><strong id="dictSaved">—</strong> <b>小时</b></div><span>节省时间</span></div><div class="usage-card"><div><strong id="dictRate">—</strong> <b>字/分</b></div><span>平均口述速度</span></div><div class="usage-card"><div><strong id="dictTime">—</strong> <b>小时</b></div><span>总口述时间</span></div></div><div class="usage-sheet"><div class="usage-metrics"><div><div><strong id="usageActiveDays">—</strong> <b>天</b></div><span>活跃天数</span></div><div><div><strong id="currentRun">—</strong> <b>天</b></div><span>当前连续天数</span></div><div><div><strong id="longestRun">—</strong> <b>天</b></div><span>最长连续天数</span></div></div><div id="usageCalendarScroll" class="usage-scroll"><div id="usageCalendar" class="usage-calendar" role="group" aria-label="每日使用次数"></div></div><div class="usage-foot"><div class="usage-legend"><span>少</span><span class="usage-swatches" aria-hidden="true"><i data-level="1"></i><i data-level="2"></i><i data-level="3"></i><i data-level="4"></i></span><span>多</span></div><div class="usage-paging"><button id="olderWeeks" class="button plain" aria-label="向前翻页">‹</button><button id="newerWeeks" class="button plain" aria-label="向后翻页">›</button></div></div></div>
+      <div class="usage-cards">
+        <div class="usage-card">
+          <div><strong id="dictChars">—</strong> <b>字</b></div>
+          <span>口述字数</span><span class="icon" data-icon="text-aa" aria-hidden="true"></span>
+        </div>
+        <div class="usage-card" title="按每分钟键入 40 字估算">
+          <div><strong id="dictSaved">—</strong> <b>小时</b></div>
+          <span>节省时间</span><span class="icon" data-icon="timer" aria-hidden="true"></span>
+        </div>
+        <div class="usage-card">
+          <div><strong id="dictRate">—</strong> <b>字/分</b></div>
+          <span>平均口述速度</span><span class="icon" data-icon="waveform" aria-hidden="true"></span>
+        </div>
+        <div class="usage-card">
+          <div><strong id="dictTime">—</strong> <b>小时</b></div>
+          <span>总口述时间</span><span class="icon" data-icon="clock" aria-hidden="true"></span>
+        </div>
+      </div>
+      <div class="usage-sheet">
+        <div class="usage-metrics">
+          <div><div><strong id="usageActiveDays">—</strong> <b>天</b></div><span>活跃天数</span></div>
+          <div><div><strong id="currentRun">—</strong> <b>天</b></div><span>当前连续天数</span></div>
+          <div><div><strong id="longestRun">—</strong> <b>天</b></div><span>最长连续天数</span></div>
+        </div>
+        <div id="usageCalendarScroll" class="usage-scroll">
+          <div id="usageCalendar" class="usage-calendar" role="group" aria-label="每日使用次数"></div>
+        </div>
+        <div class="usage-foot">
+          <div class="usage-legend">
+            <span>少</span>
+            <span class="usage-swatches" aria-hidden="true"><i data-level="1"></i><i data-level="2"></i><i data-level="3"></i><i data-level="4"></i></span>
+            <span>多</span>
+          </div>
+          <div class="usage-paging">
+            <button type="button" id="olderWeeks" class="button plain" aria-label="向前翻页" title="向前翻页"><span class="icon" data-icon="caret-left" aria-hidden="true"></span></button>
+            <button type="button" id="usageToday" class="button plain" hidden>今天</button>
+            <button type="button" id="newerWeeks" class="button plain" aria-label="向后翻页" title="向后翻页" disabled><span class="icon" data-icon="caret-right" aria-hidden="true"></span></button>
+          </div>
+        </div>
+      </div>
       <div class="usage-note"><p id="usageMessage" role="status" hidden></p><button id="usageRetry" type="button" class="button plain" hidden>重试</button></div>
     </section>
 
@@ -60,20 +99,31 @@
         <form id="dictionaryForm" class="dictionary-form">
           <div class="dictionary-input">
             <input id="dictionaryWord" type="text" aria-label="词条" placeholder="输入词条" autocomplete="off" spellcheck="false" aria-describedby="dictionaryFeedback">
+            <button id="dictionaryCancel" class="button plain" type="button" hidden>取消</button>
             <button id="dictionaryAdd" class="button primary" type="submit" disabled>添加</button>
           </div>
           <p id="dictionaryFeedback" class="dictionary-feedback" role="status"></p>
         </form>
-        <div id="dictionaryFilter" class="dictionary-filter segmented" role="group" aria-label="词条来源">
-          <label><input type="radio" name="dictionary-source" value="all" checked><span>全部</span></label>
-          <label><input type="radio" name="dictionary-source" value="manual"><span>手动添加</span></label>
-          <label><input type="radio" name="dictionary-source" value="automatic"><span>自动添加</span></label>
+        <div class="dictionary-toolbar">
+          <div id="dictionaryFilter" class="dictionary-filter segmented" role="group" aria-label="词条来源">
+            <label><input type="radio" name="dictionary-source" value="all" checked><span>全部</span></label>
+            <label><input type="radio" name="dictionary-source" value="manual"><span>手动添加</span></label>
+            <label><input type="radio" name="dictionary-source" value="automatic"><span>自动添加</span></label>
+          </div>
+          <label id="dictionarySearchBox" class="search-field" hidden>
+            <span class="icon" data-icon="magnifying-glass" aria-hidden="true"></span>
+            <input type="search" id="dictionarySearch" aria-label="搜索词条" placeholder="搜索词条" autocomplete="off" spellcheck="false">
+          </label>
+        </div>
+        <div id="dictionaryRemoved" class="dictionary-learned" hidden>
+          <p role="status">已移除 <strong id="dictionaryRemovedWord" data-dictionary-term></strong></p>
+          <button id="dictionaryRestore" class="button plain" type="button">撤销</button>
         </div>
         <div id="dictionaryLearned" class="dictionary-learned" hidden>
           <p role="status">已自动添加 <strong id="dictionaryLearnedWord" data-dictionary-term></strong></p>
           <button id="dictionaryUndo" class="button plain" type="button">撤销</button>
         </div>
-        <p id="dictionaryEmpty" class="dictionary-empty">还没有词条</p>
+        <p id="dictionaryEmpty" role="status" class="dictionary-empty">还没有词条</p>
         <ul id="dictionaryList" class="dictionary-list" aria-label="词条" hidden></ul>
       </div>
     </section>
@@ -82,22 +132,22 @@
       <h2 id="comparisonTitle" class="sr-only">对照结果</h2>
       <div class="results-grid" id="results">
         <article class="result" data-route="raw">
-          <div class="result-head"><div class="result-heading"><h3>原始转写</h3><span class="model">gpt-transcribe</span></div><button class="button plain icon-button copy" type="button" title="复制原始转写" aria-label="复制原始转写" disabled><span class="icon" data-icon="copy"></span></button></div>
+          <div class="result-head"><div class="result-heading"><h3><span class="icon" data-icon="waveform" aria-hidden="true"></span>原始转写</h3><span class="model">gpt-transcribe</span></div><button class="button plain icon-button copy" type="button" title="复制原始转写" aria-label="复制原始转写" disabled><span class="icon" data-icon="copy"></span></button></div>
           <div class="result-body"><p class="result-text empty">等待转写</p><p class="removed-text" hidden></p></div>
           <div class="result-foot" hidden><span class="result-meta"></span></div>
         </article>
         <article class="result" data-route="direct">
-          <div class="result-head"><div class="result-heading"><h3>原生润色</h3><span class="model">gpt-audio-1.5</span></div><button class="button plain icon-button copy" type="button" title="复制原生润色" aria-label="复制原生润色" disabled><span class="icon" data-icon="copy"></span></button></div>
+          <div class="result-head"><div class="result-heading"><h3><span class="icon" data-icon="sparkle" aria-hidden="true"></span>原生润色</h3><span class="model">gpt-audio-1.5</span></div><button class="button plain icon-button copy" type="button" title="复制原生润色" aria-label="复制原生润色" disabled><span class="icon" data-icon="copy"></span></button></div>
           <div class="result-body"><p class="result-text empty">等待润色</p><p class="removed-text" hidden></p></div>
           <div class="result-foot" hidden><span class="result-meta"></span></div>
         </article>
         <article class="result" data-route="cascade">
-          <div class="result-head"><div class="result-heading"><h3 id="gptPolishTitle">转写后润色</h3><span class="model">gpt-6-luna</span></div><button class="button plain icon-button copy" type="button" title="复制转写后润色" aria-label="复制转写后润色" disabled><span class="icon" data-icon="copy"></span></button></div>
+          <div class="result-head"><div class="result-heading"><h3><span class="icon" data-icon="sparkle" aria-hidden="true"></span><span id="gptPolishTitle">转写后润色</span></h3><span class="model">gpt-6-luna</span></div><button class="button plain icon-button copy" type="button" title="复制转写后润色" aria-label="复制转写后润色" disabled><span class="icon" data-icon="copy"></span></button></div>
           <div class="result-body"><p class="result-text empty">等待润色</p><p class="removed-text" hidden></p></div>
           <div class="result-foot" hidden><span class="result-meta"></span></div>
         </article>
         <article class="result" data-route="deepseek" hidden>
-          <div class="result-head"><div class="result-heading"><h3>DeepSeek 润色</h3><span class="model">deepseek-flash</span></div><button class="button plain icon-button copy" type="button" title="复制 DeepSeek 结果" aria-label="复制 DeepSeek 结果" disabled><span class="icon" data-icon="copy"></span></button></div>
+          <div class="result-head"><div class="result-heading"><h3><span class="icon" data-icon="sparkle" aria-hidden="true"></span>DeepSeek 润色</h3><span class="model">deepseek-flash</span></div><button class="button plain icon-button copy" type="button" title="复制 DeepSeek 结果" aria-label="复制 DeepSeek 结果" disabled><span class="icon" data-icon="copy"></span></button></div>
           <div class="result-body"><p class="result-text empty">等待润色</p><p class="removed-text" hidden></p></div>
           <div class="result-foot" hidden><span class="result-meta"></span></div>
         </article>
@@ -128,8 +178,8 @@
 
   <aside class="inspector" aria-label="详情与快捷键">
     <section id="usageDayPanel" aria-labelledby="usageDayTitle">
-      <h2 class="inspector-heading" id="usageDayHeading">当日使用</h2>
-      <h3 id="usageDayTitle">—</h3>
+      <h2 class="inspector-heading" id="usageDayHeading"><span class="icon" data-icon="calendar-blank" aria-hidden="true"></span>当日使用</h2>
+      <h3 id="usageDayTitle" aria-live="polite">—</h3>
       <dl class="usage-breakdown">
         <div><dt>口述</dt><dd id="usageDictate">—</dd></div>
         <div><dt>语音对照</dt><dd id="usageCompare">—</dd></div>
@@ -138,7 +188,7 @@
       </dl>
     </section>
     <section class="audio-panel" id="audioPanel" aria-labelledby="audioHeading" hidden>
-      <h2 id="audioHeading" class="inspector-heading">当前录音</h2>
+      <h2 id="audioHeading" class="inspector-heading"><span class="icon" data-icon="waveform" aria-hidden="true"></span>当前录音</h2>
       <div class="audio-head">
         <div class="audio-identity"><span class="icon" id="fileIcon" data-icon="file-audio" aria-hidden="true"></span><h3 id="audioName">未载入音频</h3></div>
         <button class="button plain icon-button" id="clearAudio" type="button" title="移除音频" aria-label="移除音频" hidden><span class="icon" data-icon="x"></span></button>
@@ -162,7 +212,7 @@
       <label id="comparisonSetup" class="translation-control" hidden>
         <span>对照方式</span>
         <select id="comparisonMode">
-          <option value="standard">GPT 路线对照</option>
+          <option value="standard">仅 GPT</option>
           <option value="three">三方对照</option>
         </select>
       </label>
@@ -170,7 +220,8 @@
       <button class="button primary" id="compare" type="button" disabled><span class="icon" id="compareIcon" data-icon="arrows-left-right"></span><span id="compareLabel">开始对照</span></button>
     </section>
     <section class="shortcut-section" aria-labelledby="shortcutHeading">
-      <h2 id="shortcutHeading" class="inspector-heading">快捷键</h2>
+      <h2 id="shortcutHeading" class="inspector-heading"><span class="icon" data-icon="keyboard" aria-hidden="true"></span>快捷键</h2>
+      <button type="button" id="editShortcuts" class="button plain icon-button" title="编辑快捷键" aria-label="编辑快捷键"><span class="icon" data-icon="pencil-simple" aria-hidden="true"></span></button>
       <div id="inspectorShortcuts"></div>
     </section>
   </aside>
@@ -178,7 +229,10 @@
 
   <dialog id="quickResult" class="dialog" aria-labelledby="quickTitle">
     <div class="dialog-header"><h2 id="quickTitle">口述结果</h2><button type="button" class="button plain icon-button" data-close="quickResult" title="关闭" aria-label="关闭"><span class="icon" data-icon="x"></span></button></div>
-    <div class="dialog-content"><textarea id="quickText" readonly aria-label="口述结果" rows="5"></textarea></div>
+    <div class="dialog-content">
+      <textarea id="quickText" readonly aria-label="口述结果" rows="5"></textarea>
+      <p id="quickFeedback" class="hint form-error" role="status"></p>
+    </div>
     <div class="dialog-footer"><button id="quickCopy" type="button" class="button primary"><span class="icon" data-icon="copy"></span>复制</button></div>
   </dialog>
 
@@ -186,15 +240,15 @@
     <form id="settingsForm">
       <div class="dialog-header"><h2 id="settingsTitle">设置</h2><button class="button plain icon-button" type="button" data-close="settings" title="关闭" aria-label="关闭设置"><span class="icon" data-icon="x"></span></button></div>
       <div class="settings-layout">
-        <nav class="settings-nav" role="tablist" aria-label="设置分类">
-          <button class="button plain" type="button" role="tab" id="tab-shortcuts" autofocus data-settings-tab="shortcuts" aria-controls="preferences-shortcuts" aria-selected="true">快捷键</button>
-          <button class="button plain" type="button" role="tab" id="tab-language" data-settings-tab="language" aria-controls="preferences-language" aria-selected="false" tabindex="-1">语言</button>
-          <button class="button plain" type="button" role="tab" id="tab-selection-translation" data-settings-tab="selection-translation" aria-controls="preferences-selection-translation" aria-selected="false" tabindex="-1">划词翻译</button>
-          <button class="button plain" type="button" role="tab" id="tab-sound" data-settings-tab="sound" aria-controls="preferences-sound" aria-selected="false" tabindex="-1">音频</button>
-          <button class="button plain" type="button" role="tab" id="tab-general" data-settings-tab="general" aria-controls="preferences-general" aria-selected="false" tabindex="-1">常规</button>
-          <button class="button plain" type="button" role="tab" id="tab-reply" data-settings-tab="reply" aria-controls="preferences-reply" aria-selected="false" tabindex="-1">回复模式</button>
-          <button class="button plain" type="button" role="tab" id="tab-openai" data-settings-tab="openai" aria-controls="preferences-openai" aria-selected="false" tabindex="-1">OpenAI</button>
-          <button class="button plain" type="button" role="tab" id="tab-deepseek" data-settings-tab="deepseek" aria-controls="preferences-deepseek" aria-selected="false" tabindex="-1">DeepSeek</button>
+        <nav class="settings-nav" role="tablist" aria-orientation="vertical" aria-label="设置分类">
+          <button class="button plain" type="button" role="tab" id="tab-shortcuts" autofocus data-settings-tab="shortcuts" aria-controls="preferences-shortcuts" aria-selected="true"><span class="icon" data-icon="keyboard" aria-hidden="true"></span><span>快捷键</span></button>
+          <button class="button plain" type="button" role="tab" id="tab-language" data-settings-tab="language" aria-controls="preferences-language" aria-selected="false" tabindex="-1"><span class="icon" data-icon="globe" aria-hidden="true"></span><span>语言</span></button>
+          <button class="button plain" type="button" role="tab" id="tab-selection-translation" data-settings-tab="selection-translation" aria-controls="preferences-selection-translation" aria-selected="false" tabindex="-1"><span class="icon" data-icon="translate" aria-hidden="true"></span><span>划词翻译</span></button>
+          <button class="button plain" type="button" role="tab" id="tab-sound" data-settings-tab="sound" aria-controls="preferences-sound" aria-selected="false" tabindex="-1"><span class="icon" data-icon="microphone" aria-hidden="true"></span><span>音频</span></button>
+          <button class="button plain" type="button" role="tab" id="tab-general" data-settings-tab="general" aria-controls="preferences-general" aria-selected="false" tabindex="-1"><span class="icon" data-icon="sliders-horizontal" aria-hidden="true"></span><span>常规</span></button>
+          <button class="button plain" type="button" role="tab" id="tab-reply" data-settings-tab="reply" aria-controls="preferences-reply" aria-selected="false" tabindex="-1"><span class="icon" data-icon="chat-circle-text" aria-hidden="true"></span><span>回复模式</span></button>
+          <button class="button plain" type="button" role="tab" id="tab-openai" data-settings-tab="openai" aria-controls="preferences-openai" aria-selected="false" tabindex="-1"><span class="icon" data-icon="key" aria-hidden="true"></span><span>OpenAI</span></button>
+          <button class="button plain" type="button" role="tab" id="tab-deepseek" data-settings-tab="deepseek" aria-controls="preferences-deepseek" aria-selected="false" tabindex="-1"><span class="icon" data-icon="key" aria-hidden="true"></span><span>DeepSeek</span></button>
         </nav>
         <div class="preferences-content">
           <div id="preferences-shortcuts" role="tabpanel" aria-labelledby="tab-shortcuts">
@@ -268,9 +322,11 @@
               <p class="hint" id="keyHint">密钥由 Windows 加密保存，重启后可继续使用。</p>
               <div class="connection-test">
                 <button type="button" class="button" id="testConnection" disabled>测试连接</button>
+                <button type="button" id="clearKey" class="button plain" hidden>清除密钥</button>
                 <span id="connectionFeedback" role="status" aria-live="polite" aria-atomic="true"></span>
               </div>
             </div>
+            <p id="modelFeedback" class="hint" role="status"></p>
             <div class="preference-row"><label class="preference-label" for="model-direct">原生润色模型</label><select id="model-direct" data-model-role="direct" disabled></select></div>
             <div class="preference-row"><label class="preference-label" for="model-cascade">转写后润色</label><select id="model-cascade" data-model-role="cascade" disabled></select></div>
             <div class="preference-row"><label class="preference-label" for="model-translate">翻译</label><select id="model-translate" data-model-role="translate" disabled></select></div>
@@ -292,7 +348,7 @@
           </div>
         </div>
       </div>
-      <div class="dialog-footer"><button type="button" id="clearKey" class="button plain" hidden>清除密钥</button><button type="submit" class="button primary" id="finishSettings">完成</button></div>
+      <div class="dialog-footer"><p id="settingsFeedback" role="status"></p><button type="submit" class="button primary" id="finishSettings">完成</button></div>
     </form>
   </dialog>
 

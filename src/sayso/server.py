@@ -1,13 +1,14 @@
 """Local web server for the Sayso Windows desktop app."""
 
-import hashlib
 import argparse
 import base64
+import hashlib
 import json
 import mimetypes
 import os
 import re
 import secrets
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -15,9 +16,11 @@ import time
 import uuid
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -25,73 +28,20 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from chinese_text import SIMPLIFIED_CHINESE_PROMPT, simplified_chinese
 from credential_store import CredentialFile, valid_key
 from local_health import APP_ID, HOST, read_running_status
+from model_catalog import (
+    MODEL_CHOICES,
+    MODELS,
+    discover_models,
+    load_model_cache,
+    model_menu_rank,
+)
 from reply_modes import ReplyModes
 from usage import UsageStore
-
-import sqlite3
-from contextlib import closing
 
 ROOT = Path(__file__).resolve().parent
 WEB_ROOT = ROOT / "web"
 FROZEN = bool(getattr(sys, "frozen", False))
 VERSION_FILE = (ROOT if FROZEN else ROOT.parents[1]) / "VERSION"
-MODELS = {
-    "raw": "gpt-transcribe",
-    "direct": "gpt-audio-1.5",
-    "cascade": "gpt-6-luna",
-}
-TEXT_MODELS = (MODELS["cascade"], "gpt-4.1", "gpt-4.1-mini")
-MODEL_CHOICES = {
-    "direct": (MODELS["direct"], "gpt-audio", "gpt-audio-mini"),
-    **dict.fromkeys(("cascade", "translate", "ask", "context"), TEXT_MODELS),
-}
-MODELS.update({role: choices[0] for role, choices in MODEL_CHOICES.items()})
-
-# Display order for general-purpose use. Keep selection/fallback independent of ordering.
-def model_menu_rank(name):
-    base = name.split(":")[1] if name.startswith("ft:") and name.count(":") >= 2 else name
-    family, _, snapshot = base.partition("-20")
-    tokens = family.split("-")
-    tier = tokens[-1]
-    light = {"mini": 1, "nano": 2}.get(tier, 0)
-    if family.startswith("gpt-audio"):
-        major = 1
-        version = re.search(r"audio-(\d+(?:\.\d+)*)", family)
-    elif family.startswith("gpt-"):
-        version = re.match(r"gpt-(\d+(?:\.\d+)*)", family)
-        major = int(version[1].split(".")[0]) * 10 if version else 100
-    elif re.match(r"o\d", family):
-        major = 45
-        version = re.match(r"o(\d+)", family)
-    else:
-        major, version = 0, None
-    numbers = tuple(map(int, version[1].split("."))) if version else (0,)
-    variant = {"pro": 4, "astra": 4, "sol": 2, "terra": 1, "luna": 0}.get(tier, 2)
-    date = int(snapshot.replace("-", "")) if re.fullmatch(r"\d{2}-\d{2}-\d{2}", snapshot) else 0
-    return (-major, light, tuple(-v for v in (*numbers, 0, 0)[:3]), -variant,
-            family, name.startswith("ft:"), bool(date), -date, name)
-
-
-def discover_models(entries):
-    ids = {entry["id"] for entry in entries if isinstance(entry, dict)
-           and isinstance(entry.get("id"), str) and 0 < len(entry["id"]) <= 256}
-    roles = {role: [] for role in MODELS}
-    for name in sorted(ids):
-        # The list endpoint supplies identifiers, not modalities or endpoint support.
-        base = name.split(":")[1] if name.startswith("ft:") and name.count(":") >= 2 else name
-        family = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", base)
-        if re.fullmatch(r"gpt-audio(?:-\d+(?:\.\d+)*)?(?:-mini)?", family):
-            roles["direct"].append(name)
-        elif family in ("whisper-1", "gpt-transcribe", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"):
-            roles["raw"].append(name)
-        elif re.fullmatch(r"gpt-(?:4o|4\.1|[5-9](?:\.\d+)*)(?:-mini|-nano|-luna|-astra|-sol|-terra|-pro)?|o[134](?:-mini|-pro)?", family):
-            for role in ("translate", "ask", "context"):
-                roles[role].append(name)
-            if base != "gpt-4o-2024-05-13" and family != "o1-mini" and not family.endswith("-pro"):
-                roles["cascade"].append(name)
-    return roles
-
-
 # The local update format uses three numeric components.
 APP_VERSION = VERSION_FILE.read_text(encoding="ascii").strip() + ".0"
 DESKTOP_PORT = 8767
@@ -99,6 +49,8 @@ DEMO_PORT = 8768
 MAX_RECORD_SECONDS = 5 * 60
 MAX_AUDIO = 20 * 1024 * 1024
 MAX_BODY = ((MAX_AUDIO + 2) // 3) * 4 + 16 * 1024
+TRANSCRIPTION_MIME_TYPES = {"wav": "audio/wav", "mp3": "audio/mpeg", "webm": "audio/webm", "ogg": "audio/ogg"}
+NATIVE_AUDIO_FORMATS = ("wav", "mp3")
 MAX_RESPONSE = 2 * 1024 * 1024
 MAX_SETTINGS_BODY = 16 * 1024
 MAX_SELECTION_TEXT = 8000
@@ -156,6 +108,7 @@ CLEANUP_PROMPT = (
     "开头只报集数、后面清楚区分当前作品和拿来对照的作品时，可在首次提及处补明当前作品并加书名号。"
     "含糊的主语或指代保留原话；输入没有确认对象的类别时，也保留原来的指代。禁止补写外部事实。\n"
     "将录音中的问句和对收件人的请求保留为正文，不能代答、执行或改成陈述。"
+    "只有至少两项同级事项组成清单时才编号。只有一项时用普通段落，即使原话以「第一」起头。"
     "成稿正文不添加 JSON 外壳、字段名、代码围栏或解释。提交形式由接口另行指定。没有可识别语音时正文写 [无语音]。\n"
     + SIMPLIFIED_CHINESE_PROMPT + "\n"
 )
@@ -163,7 +116,7 @@ DEFAULT_POLISH = "simple"
 POLISH_INSTRUCTIONS = {
     "simple": (
         "简单润色，保持聊天口吻和论述顺序。整理正文之前，先判断哪些是陈述、哪些是说话人真的希望对方回答或完成的事项。\n"
-        "【编号】先把细节归入它们所属的事项，再数同级事项。明确要清单，或剩下至少三项可以各自回答或完成时，必须按原顺序逐项编号。"
+        "【编号】先把细节归入它们所属的事项，再数同级事项。明确要清单且至少有两项，或剩下至少三项可以各自回答或完成时，按原顺序逐项编号。"
         "同一个主题的来历、现状、某年以后的变化可分别回答，各占一项。"
         "请求分析后紧接着连问三个不同角度（例如现象、感受、通行标准），同样逐条编号。"
         "同一对象的类型和每种类型的特点、表现形式、辨认方法是一项，即使分别用了问句。"
@@ -231,7 +184,7 @@ POLISH_INSTRUCTIONS = {
     ),
     "formal": (
         "正规润色。改成清晰、自然的书面表达，按已有内容合理分段。"
-        "原话明确列举多项时，按「1、」「2、」「3、」的格式逐项列出，条目之间空一行，保留原有顺序。"
+        "原话明确列举至少两项时，按「1、」「2、」「3、」的格式逐项列出，条目之间空一行，保留原有顺序。"
         "原话没有明确的条目时用普通段落，不凑条目，不擅加标题。"
     ),
     "literary": (
@@ -290,7 +243,7 @@ FIXTURE_TRANSLATIONS = {
     "Russian": "Давайте перенесём на пятницу на два часа дня. Пришли мне ту заметку из Obsidian и карточки Anki, я посмотрю их вместе.",
 }
 FIXTURE_WINDOWS = {"available": False, "startup": False, "shortcuts": False, "canMute": False}
-FIXTURE = {
+FIXTURE: dict[str, Any] = {
     "raw": {
         "text": "嗯，那个，周四下午三点，不对，改成周五下午两点。把那个 Obsidian 笔记和安奇卡片发我，我我到时候一起看。",
         "ms": 930,
@@ -331,22 +284,25 @@ class Credentials:
         self.environment = "" if fixture else os.getenv(f"{provider.upper()}_API_KEY", "").strip()
         self.saved, self.verified = "", False
         self.read_error = False
+        self.verification_write_error = False
         self.generation = 0
         self.pending = None
         self.expiry = None
         if self.file is not None:
             try:
                 self.saved, self.verified = self.file.read()
-            except (OSError, ValueError):
+            except (OSError, ValueError, RecursionError):
                 self.read_error = True
 
     def status(self):
         with self.lock:
-            status = {"hasKey": bool(self.saved or self.environment),
+            status: dict[str, bool | str] = {"hasKey": bool(self.saved or self.environment),
                       "hasSavedKey": bool(self.saved) or self.read_error,
                       "keyVerified": self.verified}
             if self.read_error:
                 status["credentialError"] = "无法读取已保存的密钥，请重新输入或清除密钥。"
+            elif self.verification_write_error:
+                status["credentialError"] = "密钥验证失败，状态未能保存。请重新测试连接。"
             return status
 
     def _invalidate(self):
@@ -388,11 +344,14 @@ class Credentials:
             return token
 
     def _write(self, key, verified):
+        if self.file is None:
+            raise RequestError(409, "演示模式不保存密钥。")
         try:
             self.file.write(key, verified)
         except OSError:
             raise RequestError(500, "无法安全保存密钥，请重试。") from None
         self.saved, self.verified, self.read_error = key, verified, False
+        self.verification_write_error = False
 
     def reject(self, key, generation):
         with self.lock:
@@ -400,19 +359,28 @@ class Credentials:
                 self.verified = False
                 self._invalidate()
                 if self.saved:
-                    self._write(key, False)
+                    # A read-only profile must not discard other completed routes.
+                    try:
+                        self._write(key, False)
+                    except RequestError:
+                        self.verification_write_error = True
 
-    def update(self, payload):
+    def update(self, payload, *, save_catalog=None):
         with self.lock:
             if self.file is None:
                 raise RequestError(409, "演示模式不保存密钥。")
             action = payload.get("action")
             if action == "confirm":
                 token = payload.get("proof")
-                if (not self.pending or not isinstance(token, str) or token != self.pending[0]
+                if (not self.pending or not isinstance(token, str) or not token.isascii()
+                        or not secrets.compare_digest(token, self.pending[0])
                         or time.monotonic() >= self.pending[1]):
                     raise RequestError(409, "连接测试已失效，请重新测试。")
-                _, _, key, save, _ = self.pending
+                _, _, key, save, choices = self.pending
+                # Verify the proof first. Do not replace a working key when saving
+                # the matching account's catalog has already failed.
+                if save_catalog is not None and choices is not None:
+                    save_catalog(key, choices)
                 if save:
                     if key != self.saved or not self.verified:
                         self._write(key, True)
@@ -430,6 +398,7 @@ class Credentials:
                 except OSError:
                     raise RequestError(500, "无法清除已保存的密钥，请重试。") from None
                 self.saved, self.verified, self.read_error = "", False, False
+                self.verification_write_error = False
             else:
                 raise RequestError(400, "无法读取请求。")
             self._invalidate()
@@ -447,7 +416,7 @@ def upstream_error(error, provider):
     try:
         details = json.loads(error.read(24 * 1024)).get("error", {})
         code = details.get("code")
-    except (OSError, HTTPException, ValueError, AttributeError):
+    except (OSError, HTTPException, ValueError, AttributeError, RecursionError):
         pass
 
     if error.code == 402 or code in ("insufficient_quota", "billing_hard_limit_reached"):
@@ -496,7 +465,7 @@ def upstream_request(provider, endpoint, key, body, content_type, timeout):
         raise RouteError(f"{provider} 返回内容过长。")
     try:
         data = json.loads(payload)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise RouteError(f"{provider} 返回了无法读取的数据。") from None
     if not isinstance(data, dict):
         raise RouteError(f"{provider} 返回了无法读取的数据。")
@@ -552,10 +521,10 @@ def transcribe(audio, audio_format, vocabulary, key, variant="", model=MODELS["r
     fields = [("model", model), ("response_format", "json"), ("prompt", prompt)]
     fields.extend(("keywords[]", term) for term in keywords)
     chunks = [
-        f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode("utf-8")
+        f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
         for name, value in fields
     ]
-    mime_type = "audio/wav" if audio_format == "wav" else "audio/mpeg"
+    mime_type = TRANSCRIPTION_MIME_TYPES[audio_format]
     chunks.extend((
         (
             f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
@@ -568,10 +537,12 @@ def transcribe(audio, audio_format, vocabulary, key, variant="", model=MODELS["r
         "audio/transcriptions", key, b"".join(chunks),
         f"multipart/form-data; boundary={boundary}",
     )
-    return data.get("text")
+    if not isinstance(data.get("text"), str):
+        raise RouteError("OpenAI 返回了无法读取的数据。")
+    return data["text"]
 
 
-DICTATION_SCHEMA = {
+DICTATION_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "body": {"type": "string", "description": "可直接填入的听写正文。忠实保留属于正文的标点和换行。"},
@@ -594,7 +565,7 @@ SIMPLE_DICTATION_SCHEMA = {
                     "paragraph": {"type": "string", "description": "一段正文或清单的引导句。没有则填空字符串。"},
                     "items": {
                         "type": "array",
-                        "description": "需要编号的独立事项，每项只写正文，不带序号。没有则填空数组。",
+                        "description": "至少两项需要编号的独立事项，每项只写正文。零项或一项时填空数组。",
                         "items": {"type": "string"},
                     },
                 },
@@ -610,7 +581,7 @@ SIMPLE_LAYOUT_PROMPT = (
     "口述最后请对方提供预览供自己挑选时，把交付请求单独写进最后一个 block，用「你先给我看」或「请先给我看」起句。"
     "遇到应编号的清单，把引导句写进该 block 的 paragraph，每个独立事项写进 items 的单独元素，"
     "不要把多个条目写进 paragraph，也不要给 items 的内容加序号。"
-    "没有引导句时 paragraph 留空；没有清单时 items 填 []。"
+    "没有引导句时 paragraph 留空。只有一项时将内容写为普通 paragraph，items 填 []。"
     "只把同级事项分别放进 items，服务于同一事项的说明与例子写在同一个元素中。"
     "如「有哪些类型」与「每类有哪些特点、怎么辨认」，即使口述分了几句，也应合在同一个元素中。"
     "布局逐项调整的情形按明确的方位排序后，把原话实际要求的动作逐一写进 items。参照控件和整组所在区域都不单列条目。"
@@ -619,23 +590,37 @@ SIMPLE_LAYOUT_PROMPT = (
     "整段引文、代码或结构化文本，以及 [无语音] 仍直接放入 body，blocks 填 []。"
 )
 DICTATION_FUNCTION = "submit_dictation"
+ORDERED_LIST_MARKER = re.compile(
+    r"^[ \t]*(?:[0-9]+[.．][ \t]+|(?:[0-9]+[、)）]|[一二三四五六七八九十]+、|[（(][0-9]+[)）])[ \t]*)(?=\S)",
+    re.MULTILINE,
+)
 
 
-def render_dictation_blocks(blocks):
+def strip_single_list_marker(body):
+    markers = list(ORDERED_LIST_MARKER.finditer(body))
+    if len(markers) == 1:
+        marker = markers[0]
+        return body[:marker.start()] + body[marker.end():]
+    return body
+
+
+def render_dictation_blocks(blocks, *, number_single_items=False):
     if not isinstance(blocks, list):
-        raise ValueError("invalid blocks")
+        raise TypeError("invalid blocks")
     paragraphs = []
     for block in blocks:
         if not isinstance(block, dict) or block.keys() != {"paragraph", "items"}:
             raise ValueError("invalid block")
         paragraph, items = block["paragraph"], block["items"]
         if not isinstance(paragraph, str) or not isinstance(items, list):
-            raise ValueError("invalid paragraph or list")
+            raise TypeError("invalid paragraph or list")
         if any(not isinstance(item, str) or not item.strip() for item in items):
             raise ValueError("invalid list item")
         if paragraph.strip():
             paragraphs.append(paragraph.strip())
-        if items:
+        if len(items) == 1 and not number_single_items:
+            paragraphs.append(items[0].strip())
+        elif items:
             paragraphs.append("\n".join(f"{i}. {item.strip()}" for i, item in enumerate(items, 1)))
     return "\n\n".join(paragraphs)
 
@@ -659,22 +644,28 @@ def read_dictation(arguments, *, simple=False):
     if not structured and fields.keys() != basic_fields:
         raise RouteError(error)
     body = fields["body"]
-    if not isinstance(body, str) or type(fields["literal_format"]) is not bool:
+    literal_format = fields["literal_format"]
+    if not isinstance(body, str) or type(literal_format) is not bool:
         raise RouteError(error)
     if structured:
         try:
             formatted = render_dictation_blocks(fields["blocks"])
-        except ValueError:
+        except (TypeError, ValueError):
             raise RouteError(error) from None
         # Some audio models also fill body with the same paragraphs and list.
-        if formatted and (fields["literal_format"] or (body.strip() and body.split() != formatted.split())):
+        if formatted and literal_format:
+            raise RouteError(error)
+        if (formatted and body.strip() and strip_single_list_marker(body).split() != formatted.split()
+                and body.split() != render_dictation_blocks(fields["blocks"], number_single_items=True).split()):
             raise RouteError(error)
         body = formatted or body
+    if not literal_format:
+        body = strip_single_list_marker(body)
     # The envelope was decoded exactly once. Never strip quotes or braces from the body.
     candidate = body.strip()
     delimiters = (("{", "}"), ("[", "]"), ("<", ">"), ('"', '"'))
     enclosed = len(candidate) >= 2 and (candidate[0], candidate[-1]) in delimiters
-    if not fields["literal_format"] and candidate not in ("[无语音]", "[無語音]") and (enclosed or candidate.startswith("```")):
+    if not literal_format and candidate not in ("[无语音]", "[無語音]") and (enclosed or candidate.startswith("```")):
         raise RouteError(error)
     return body
 
@@ -717,9 +708,9 @@ def polish_audio(audio, audio_format, vocabulary, key, variant="", model=MODELS[
             },
         ],
     })
-    choices = data.get("choices") or []
-    if not choices:
-        return None
+    choices = data.get("choices")
+    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+        raise RouteError("OpenAI 返回了无法读取的数据。")
     choice = choices[0]
     if choice.get("finish_reason") in ("content_filter", "length"):
         raise RouteError("OpenAI 没有返回完整成稿。")
@@ -811,13 +802,23 @@ def generate_text(instructions, input_data, key, max_output_tokens=None, *, mode
     data = json_request("responses", key, payload)
     if data.get("status") in ("failed", "incomplete"):
         raise RouteError("OpenAI 没有返回完整成稿。")
-    return "\n".join(
-        part["text"]
-        for item in data.get("output", [])
-        if item.get("type") == "message"
-        for part in item.get("content", [])
-        if part.get("type") == "output_text" and isinstance(part.get("text"), str)
-    )
+    output = data.get("output")
+    if not isinstance(output, list):
+        raise RouteError("OpenAI 返回了无法读取的数据。")
+    pieces = []
+    for item in output:
+        if not isinstance(item, dict) or item.get("type") != "message":
+            continue
+        content = item.get("content")
+        if not isinstance(content, list):
+            raise RouteError("OpenAI 返回了无法读取的数据。")
+        for part in content:
+            if not isinstance(part, dict) or part.get("type") != "output_text" or not isinstance(part.get("text"), str):
+                raise RouteError("OpenAI 没有返回完整成稿。")
+            pieces.append(part["text"])
+    if not pieces:
+        raise RouteError("OpenAI 没有返回完整成稿。")
+    return "\n".join(pieces)
 
 
 def read_selected_translation(content):
@@ -851,6 +852,8 @@ def elapsed_ms(started):
 def route_result(action, started, *, simplify=True):
     try:
         text = action()
+        if isinstance(text, str) and re.search(r"[\ud800-\udfff]", text):
+            raise RouteError("模型返回的文字无效，请重试。")
         if isinstance(text, str) and simplify:
             text = simplified_chinese(text)
         if not isinstance(text, str) or not text.strip() or text.strip() == "[无语音]":
@@ -945,6 +948,10 @@ def voice_fixture(mode, target):
 def matches_audio_format(audio, audio_format):
     if audio_format == "wav":
         return len(audio) >= 44 and audio[:4] == b"RIFF" and audio[8:12] == b"WAVE"
+    if audio_format == "webm":
+        return len(audio) >= 16 and audio.startswith(b"\x1a\x45\xdf\xa3") and b"webm" in audio[:64]
+    if audio_format == "ogg":
+        return len(audio) >= 27 and audio.startswith(b"OggS\0")
     return len(audio) >= 8 and (
         audio.startswith(b"ID3") or audio[0] == 0xFF and audio[1] & 0xE0 == 0xE0
     )
@@ -957,9 +964,9 @@ def static_file(path):
     if relative is None:
         return None
     candidate = (WEB_ROOT / relative).resolve()
-    if candidate.is_relative_to(WEB_ROOT) and candidate.is_file():
-        if path in STATIC or candidate.suffix.lower() in ASSET_EXTENSIONS:
-            return candidate
+    if (candidate.is_relative_to(WEB_ROOT) and candidate.is_file()
+            and (path in STATIC or candidate.suffix.lower() in ASSET_EXTENSIONS)):
+        return candidate
     return None
 
 
@@ -985,22 +992,12 @@ class LocalServer(ThreadingHTTPServer):
         self.reply_modes = ReplyModes(None if fixture else self.usage.path.with_name("reply-modes.sqlite3"))
         self.model_lock = threading.Lock()
         self.model_path = self.usage.path.with_name("models.sqlite3")
-        self.models = MODELS.copy()
-        self.catalogs = {}
-        self.provider_preferences = {"selection_translation": {}, "dictation": {}}
-        if not fixture and self.model_path.exists():
-            with closing(sqlite3.connect(self.model_path)) as db:
-                db.execute("CREATE TABLE IF NOT EXISTS selections (role TEXT PRIMARY KEY, model TEXT NOT NULL)")
-                for role, model in db.execute("SELECT role, model FROM selections"):
-                    if role in MODEL_CHOICES and isinstance(model, str):
-                        self.models[role] = model
-                if db.execute("SELECT 1 FROM sqlite_master WHERE name=\'catalogs\'").fetchone():
-                    for identity, data in db.execute("SELECT identity, choices FROM catalogs"):
-                        self.catalogs[identity] = json.loads(data)
-                if db.execute("SELECT 1 FROM sqlite_master WHERE name='provider_preferences'").fetchone():
-                    for feature, name, value in db.execute("SELECT feature, name, value FROM provider_preferences"):
-                        if feature in self.provider_preferences:
-                            self.provider_preferences[feature][name] = value
+        cache = load_model_cache(self.model_path) if not fixture else None
+        self.models = cache.selections if cache else MODELS.copy()
+        self.catalogs = cache.catalogs if cache else {}
+        self.provider_preferences = cache.preferences if cache else {"selection_translation": {}, "dictation": {}}
+        self.model_storage_error = bool(cache and cache.unavailable)
+        self.session_token: str | None = None
         self.compare_slot = threading.BoundedSemaphore(1)
         if not fixture:
             try:
@@ -1015,12 +1012,13 @@ class LocalServer(ThreadingHTTPServer):
     def model_identity(key):
         return hashlib.sha256(key.encode()).hexdigest()
 
-    def model_status(self):
+    def model_status(self, *, include_choices=True):
         with self.credentials.lock, self.model_lock:
             identity = self.model_identity(self.credentials.saved or self.credentials.environment)
             choices = self.catalogs.get(identity)
             if choices is None:
-                choices = {**MODEL_CHOICES, "raw": [MODELS["raw"]]}
+                choices = {role: list(options) for role, options in MODEL_CHOICES.items()}
+                choices["raw"] = [MODELS["raw"]]
             selected = {}
             for role, options in choices.items():
                 preferred = self.models.get(role)
@@ -1030,33 +1028,42 @@ class LocalServer(ThreadingHTTPServer):
                     selected[role] = MODELS[role]
                 else:
                     selected[role] = next((name for name in ("gpt-4.1-mini", "gpt-audio", "gpt-4o-transcribe") if name in options), next(iter(options), ""))
+            if not include_choices:
+                return {"models": selected}
             ordered = {role: sorted(options, key=model_menu_rank) for role, options in choices.items()}
             return {"models": selected, "modelChoices": ordered, "modelListSynced": identity in self.catalogs}
 
     def selected_models(self):
-        return self.model_status()["models"]
+        # Audio and reply requests only need the selected models, not six sorted menus.
+        return self.model_status(include_choices=False)["models"]
 
     def deepseek_status(self):
         return {**self.deepseek.status(), "models": DEEPSEEK_MODELS}
 
+    def require_model_storage(self):
+        if self.model_storage_error:
+            raise RequestError(503, "无法读取模型设置。请检查本地存储后重启 Sayso。")
+
+    def _save_catalog(self, key, choices):
+        self.require_model_storage()
+        identity = self.model_identity(key)
+        with self.model_lock:
+            try:
+                self.model_path.parent.mkdir(parents=True, exist_ok=True)
+                with closing(sqlite3.connect(self.model_path)) as db, db:
+                    db.execute("CREATE TABLE IF NOT EXISTS catalogs (identity TEXT PRIMARY KEY, choices TEXT NOT NULL)")
+                    db.execute("INSERT OR REPLACE INTO catalogs VALUES (?, ?)", (identity, json.dumps(choices)))
+            except (OSError, sqlite3.Error):
+                raise RequestError(500, "模型列表保存失败，请重新测试连接。") from None
+            self.catalogs[identity] = choices
+
     def update_credentials(self, payload):
         with self.credentials.lock:
-            pending = self.credentials.pending
-            status = self.credentials.update(payload)
-            if payload.get("action") == "confirm" and pending and pending[4] is not None:
-                identity, choices = self.model_identity(pending[2]), pending[4]
-                with self.model_lock:
-                    try:
-                        self.model_path.parent.mkdir(parents=True, exist_ok=True)
-                        with closing(sqlite3.connect(self.model_path)) as db, db:
-                            db.execute("CREATE TABLE IF NOT EXISTS catalogs (identity TEXT PRIMARY KEY, choices TEXT NOT NULL)")
-                            db.execute("INSERT OR REPLACE INTO catalogs VALUES (?, ?)", (identity, json.dumps(choices)))
-                    except (OSError, sqlite3.Error):
-                        raise RequestError(500, "模型列表保存失败，请重新测试连接。") from None
-                    self.catalogs[identity] = choices
+            status = self.credentials.update(payload, save_catalog=self._save_catalog)
             return {**status, **self.model_status()}
 
     def save_model(self, payload):
+        self.require_model_storage()
         role, model = payload.get("role"), payload.get("model")
         with self.credentials.lock:
             choices = self.model_status()["modelChoices"]
@@ -1078,6 +1085,7 @@ class LocalServer(ThreadingHTTPServer):
         db.execute("INSERT OR REPLACE INTO selections VALUES (?, ?)", (role, model))
 
     def write_provider_preferences(self, feature, preferences, direct_model=None):
+        self.require_model_storage()
         if not self.fixture:
             try:
                 self.model_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1178,7 +1186,8 @@ class LocalServer(ThreadingHTTPServer):
                 self.write_provider_preferences("selection_translation", preferences)
                 return self.selection_snapshot(preferences, openai_models)
 
-    def translate_selection(self, text):
+    def translate_selection(self, text, *, expected_settings=None):
+        self.require_model_storage()
         if not isinstance(text, str) or not text.strip():
             raise RequestError(400, "请先选中要翻译的文字。")
         if len(text) > MAX_SELECTION_TEXT:
@@ -1190,6 +1199,8 @@ class LocalServer(ThreadingHTTPServer):
 
         with self.credentials.lock:
             settings = self.selection_translation_settings()
+            if expected_settings is not None and settings != expected_settings:
+                raise RequestError(409, "划词翻译设置已更改，请重新翻译。")
             target, model = settings["target"], settings["model"]
             if self.fixture:
                 return {**settings, "source": text, "sourceLanguage": "en", "text": FIXTURE_TRANSLATIONS[target]}
@@ -1253,6 +1264,8 @@ class LocalServer(ThreadingHTTPServer):
 
 
 class LocalHandler(BaseHTTPRequestHandler):
+    server: LocalServer
+
     def setup(self):
         super().setup()
         self.connection.settimeout(15)
@@ -1260,13 +1273,20 @@ class LocalHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def is_local_request(self):
+    def is_local_request(self, path):
         host = self.headers.get("Host", "").lower()
-        if host not in self.server.allowed_hosts:
+        if host not in self.server.allowed_hosts or len(self.headers.get_all("Host", [])) != 1:
             return False
         origin = self.headers.get("Origin")
         fetch_site = self.headers.get("Sec-Fetch-Site")
-        return origin in (None, f"http://{host}") and fetch_site in (None, "none", "same-origin")
+        if origin not in (None, f"http://{host}") or fetch_site not in (None, "none", "same-origin"):
+            return False
+        # Only health checks and second-instance activation run outside the WebView.
+        token = self.server.session_token
+        if token and path.startswith("/api/") and path not in ("/api/health", "/api/activate"):
+            supplied = self.headers.get("X-Sayso-Session", "")
+            return supplied.isascii() and secrets.compare_digest(supplied, token)
+        return True
 
     def send_body(self, status, content_type, body):
         self.send_response(status)
@@ -1276,6 +1296,15 @@ class LocalHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
+        if content_type.startswith("text/html"):
+            # pywebview evaluates its own bridge calls. No network script origins,
+            # forms, frames, plug-ins or external data connections are needed.
+            scripts = "'self' 'unsafe-eval'" if self.server.session_token else "'self'"
+            self.send_header("Content-Security-Policy", (
+                f"default-src 'none'; script-src {scripts}; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data:; media-src 'self' blob:; connect-src 'self' blob:; "
+                "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            ))
         self.send_header("Permissions-Policy", "microphone=(self), camera=(), geolocation=()")
         self.end_headers()
         if self.command != "HEAD":
@@ -1291,9 +1320,9 @@ class LocalHandler(BaseHTTPRequestHandler):
         self.json_response(status, {"error": message})
 
     def do_GET(self):
-        if not self.is_local_request():
-            return self.error_response(403, "仅允许本机应用访问。")
         path = unquote(urlsplit(self.path).path)
+        if not self.is_local_request(path):
+            return self.error_response(403, "仅允许本机应用访问。")
         if path == "/api/health":
             return self.json_response(200, {"app": APP_ID, "version": APP_VERSION, "fixture": self.server.fixture})
         if path == "/api/status":
@@ -1303,6 +1332,7 @@ class LocalHandler(BaseHTTPRequestHandler):
                 **self.server.credentials.status(),
                 "fixture": self.server.fixture,
                 "desktop": self.server.desktop,
+                "modelStorageError": self.server.model_storage_error,
                 **self.server.model_status(),
                 "deepseek": self.server.deepseek_status(),
             })
@@ -1338,9 +1368,9 @@ class LocalHandler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self):
-        if not self.is_local_request():
-            return self.error_response(403, "仅允许本机应用访问。")
         path = urlsplit(self.path).path
+        if not self.is_local_request(path):
+            return self.error_response(403, "仅允许本机应用访问。")
         if path not in ("/api/compare", "/api/voice", "/api/windows", "/api/window", "/api/activate",
                         "/api/test-connection", "/api/credential", "/api/models", "/api/reply-modes",
                         "/api/deepseek/test-connection", "/api/deepseek/credential",
@@ -1384,6 +1414,8 @@ class LocalHandler(BaseHTTPRequestHandler):
     def read_payload(self, limit):
         if self.headers.get_content_type() != "application/json":
             raise RequestError(415, "请求须使用 JSON。")
+        if "Transfer-Encoding" in self.headers or len(self.headers.get_all("Content-Length", [])) != 1:
+            raise RequestError(400, "无法读取请求长度。")
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
@@ -1393,8 +1425,11 @@ class LocalHandler(BaseHTTPRequestHandler):
         if length > limit:
             raise RequestError(413, "请求过大，请精简后重试。")
         try:
-            payload = json.loads(self.rfile.read(length))
-        except (ValueError, TimeoutError):
+            body = self.rfile.read(length)
+            if len(body) != length:
+                raise ValueError("Incomplete request")
+            payload = json.loads(body)
+        except (ValueError, TimeoutError, RecursionError):
             raise RequestError(400, "无法读取请求。") from None
         if not isinstance(payload, dict):
             raise RequestError(400, "无法读取请求。")
@@ -1424,7 +1459,7 @@ class LocalHandler(BaseHTTPRequestHandler):
             raise RequestError(409, "演示模式不更改 Windows 设置。")
         try:
             result = self.server.windows.action(payload)
-        except (ValueError, OSError) as error:
+        except (TypeError, ValueError, OSError) as error:
             raise RequestError(400, str(error) or "无法更改 Windows 设置。") from None
         return self.json_response(200, result)
 
@@ -1446,13 +1481,14 @@ class LocalHandler(BaseHTTPRequestHandler):
         return self.json_response(200, {"ok": True, "proof": credentials.proof(key, generation, save, choices)})
 
     def process_audio(self, payload, voice_mode):
+        self.server.require_model_storage()
         audio_format = payload.get("format")
         encoded = payload.get("audio")
         vocabulary = payload.get("vocabulary", "")
         variant = payload.get("variant", "")
-        if audio_format not in ("wav", "mp3") or not isinstance(encoded, str):
+        if not isinstance(audio_format, str) or audio_format not in TRANSCRIPTION_MIME_TYPES or not isinstance(encoded, str):
             raise RequestError(400, "请选择 WAV 或 MP3 音频。")
-        if not isinstance(vocabulary, str) or len(vocabulary) > 1000:
+        if not isinstance(vocabulary, str) or len(vocabulary) > 1000 or re.search(r"[\ud800-\udfff]", vocabulary):
             raise RequestError(400, "参考词汇最多 1000 个字符。")
         if not isinstance(variant, str) or (
             variant and not re.fullmatch(r"[\w .()（）-]{1,80}", variant)
@@ -1493,10 +1529,17 @@ class LocalHandler(BaseHTTPRequestHandler):
         if not matches_audio_format(audio, audio_format):
             raise RequestError(400, "音频数据与文件格式不符。")
 
-        with self.server.credentials.lock:
+        # Pin account, models and service together. No locks are held during HTTP calls.
+        credentials = self.server.credentials
+        with credentials.lock:
             models = self.server.selected_models()
-            dictation = self.server.dictation_settings() if mode == "dictate" else None
-        deepseek_dictation = dictation and dictation["provider"] == "deepseek"
+            dictation = (self.server.dictation_snapshot(self.server.provider_preferences["dictation"],
+                                                        models.get("direct", "")) if mode == "dictate" else None)
+            deepseek_dictation = dictation is not None and dictation["provider"] == "deepseek"
+            if audio_format not in NATIVE_AUDIO_FORMATS and not deepseek_dictation:
+                raise RequestError(415, "当前口述服务需要 WAV 或 MP3 音频。")
+            if not self.server.fixture:
+                key, generation, _ = credentials.resolve(payload)
         if deepseek_model:
             models["deepseek"] = deepseek_model
         if self.server.fixture:
@@ -1509,9 +1552,7 @@ class LocalHandler(BaseHTTPRequestHandler):
                     "ms": 620,
                 }
         else:
-            credentials = self.server.credentials
-            key, generation, _ = credentials.resolve(payload)
-            if deepseek_dictation:
+            if deepseek_dictation and dictation is not None:
                 deepseek_key, deepseek_generation, _ = self.server.deepseek.resolve({})
                 started = time.perf_counter()
                 result = route_result(
@@ -1550,6 +1591,7 @@ class LocalHandler(BaseHTTPRequestHandler):
             result["model"] = models[mode]
         else:
             result["models"] = models
+        routes: tuple[dict[str, Any], ...]
         if voice_mode:
             routes = (result,)
         else:
@@ -1587,7 +1629,8 @@ def activate_desktop(port):
 
 def open_window(url):
     if os.name == "nt":
-        browser_env = {key: value for key, value in os.environ.items() if key.upper() != "OPENAI_API_KEY"}
+        browser_env = {key: value for key, value in os.environ.items()
+                       if key.upper() not in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY")}
         for env_name in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
             folder = os.getenv(env_name)
             if folder:
@@ -1679,4 +1722,7 @@ def main():
 
 
 if __name__ == "__main__":
+    # The native bridges import service exceptions lazily. Keep a single class
+    # identity even when PyInstaller executes this module as __main__.
+    sys.modules.setdefault("server", sys.modules[__name__])
     main()

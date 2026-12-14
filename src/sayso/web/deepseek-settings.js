@@ -139,7 +139,6 @@ export function bindDeepSeek(elements, context) {
   key.addEventListener("input", () => { cancelTest(); changed(); });
   model.addEventListener("change", () => { context.setSelectedModel(model.value); changed(); });
   test.addEventListener("click", () => void testConnection());
-  clear.addEventListener("click", () => { cancelTest(); void writeCredential({ action: "clear" }); });
 
   return {
     status,
@@ -148,6 +147,10 @@ export function bindDeepSeek(elements, context) {
     get revision() { return revision; },
     applyStatus,
     render,
+    clear() {
+      cancelTest();
+      return writeCredential({ action: "clear" });
+    },
     close() {
       cancelTest();
       key.value = "";

@@ -1,8 +1,7 @@
 """Read a running Sayso instance's identity from its loopback server."""
 
-from http.client import HTTPConnection, HTTPException
 import json
-
+from http.client import HTTPConnection, HTTPException
 
 APP_ID = "voice-compare.windows"
 HOST = "127.0.0.1"

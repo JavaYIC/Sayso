@@ -10,9 +10,19 @@ def show_offer(package, release, port):
     clr.AddReference("System.Drawing")
     clr.AddReference("System.Windows.Forms")
     from System import IntPtr
-    from System.Drawing import Icon, Color, Font, FontStyle, Point, Size
-    from System.Windows.Forms import (Application, ApplicationContext, Button, FlatStyle, Form,
-                                      FormBorderStyle, FormStartPosition, Label, Screen, Timer)
+    from System.Drawing import Color, Font, FontStyle, Icon, Point, Size
+    from System.Windows.Forms import (
+        Application,
+        ApplicationContext,
+        Button,
+        FlatStyle,
+        Form,
+        FormBorderStyle,
+        FormStartPosition,
+        Label,
+        Screen,
+        Timer,
+    )
     user = ct.WinDLL("user32")
     try:
         user.SetProcessDpiAwarenessContext(ct.c_void_p(-4))

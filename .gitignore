@@ -1,6 +1,9 @@
 # Runtime and build artifacts
 .venv/
 venv/
+.mypy_cache/
+.ruff_cache/
+node_modules/
 build/
 dist/
 __pycache__/
